@@ -1,106 +1,101 @@
-# -*- coding: utf-8 -*-
-"""
-梦云AI 修复复刻版主程序
-=======================
-原软件主程序(start.pyc)已失传、官网已死，本文件按原版 UI(Menyun.ui)重写主逻辑：
-  话术库管理 / AI话术生成(OpenAI兼容接口,可接DeepSeek等) / edge-tts音色 / 弹幕消息处理
-  / 本地问答库 / AI问答 / 直播三队列(话术->AI转换->TTS->播放)
-用法: python mengyun_rebuild.py        正常启动
-      python mengyun_rebuild.py --selftest   自检模式(自动跑一遍流程并截图)
-"""
-import sys, os, json, time, random, asyncio, threading, socket, urllib.request, urllib.parse, subprocess
+"""梦云 AI 直播工作台。运行 python mengyun_rebuild.py --selftest 可进行离线界面检查。"""
+
+import asyncio
+import json
+import os
+import random
+import re
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
 from pathlib import Path
+
+from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QFileDialog,
+    QLineEdit,
+    QMainWindow,
+    QMessageBox,
+)
+
+from model_service import ai_chat, probe_model, validate_model
+from preferences import config_path, read_settings, restore_settings, update_settings
+from studio import EVENTS, VOICE_LABELS, Studio, combo, confirm_row, settings_dialog
+from studio_widgets import BLUE, button, field, form, icon, note, put, row, theme
 
 BASE = Path(__file__).parent
 DATA = BASE / "data"
 OUT_AUDIO = BASE / "out" / "audio_cache"
 OUT_AUDIO.mkdir(parents=True, exist_ok=True)
-CONFIG_PATH = BASE / "修复版配置.json"
+CONFIG_PATH = config_path()
 QA_JSON = DATA / "问答库.json"
 
-from PySide6.QtWidgets import (QApplication, QMainWindow, QMessageBox, QInputDialog, QRadioButton, QPushButton,
-                               QTableWidgetItem, QAbstractItemView, QFileDialog)
-from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtGui import QShortcut, QKeySequence
-from PySide6.QtUiTools import QUiLoader
-from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
-
-VOICES = ["zh-CN-XiaoxiaoNeural", "zh-CN-XiaoyiNeural", "zh-CN-XiaohanNeural", "zh-CN-YunxiNeural"]
-VOICE_NAMES = ["说话人：原音(晓晓女)", "说话人：gg(晓伊女)", "说话人：pp(晓涵女)", "说话人：tt(云希男)"]
-
+VOICES = [
+    "zh-CN-XiaoxiaoNeural",
+    "zh-CN-XiaoyiNeural",
+    "zh-CN-XiaohanNeural",
+    "zh-CN-YunxiNeural",
+]
 # ---------------- 工具函数 ----------------
 
-def load_config():
-    if CONFIG_PATH.exists():
-        try:
-            return json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-        except Exception:
-            pass
-    return {"api": "https://api.deepseek.com/v1", "key": "", "model": "deepseek-chat",
-            "voice": 0, "speed": "+0%", "proxy": "", "sovits_url": "http://127.0.0.1:9880", "sovits_ref": r"D:\meng-yun-ai\voice_ref\参考音频.wav", "sovits_prompt": "您好我是这段录音的朗读者今天的天气不错光线柔和很适合安安静静的读几段文字"}
 
-def save_config(cfg):
-    CONFIG_PATH.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+def default_config():
+    return {
+        "api": "https://api.deepseek.com/v1",
+        "key": "",
+        "wire": "chat",
+        "model": "deepseek-chat",
+        "voice": 0,
+        "speed": "+0%",
+        "proxy": "",
+        "sovits_url": "http://127.0.0.1:9880",
+        "sovits_ref": r"D:\meng-yun-ai\voice_ref\参考音频.wav",
+        "sovits_prompt": "您好我是这段录音的朗读者今天的天气不错光线柔和很适合安安静静的读几段文字",
+    }
+
 
 def detect_proxy():
     """先读系统代理, 再探测常见代理端口(ClashVerge 7897 / Clash 7890 / v2ray 10809)"""
     try:
         import winreg
-        key = winreg.OpenKey(winreg.HKEY_CURRENT_USER,
-            r"Software\Microsoft\Windows\CurrentVersion\Internet Settings")
+
+        key = winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Internet Settings",
+        )
         if winreg.QueryValueEx(key, "ProxyEnable")[0]:
             server = winreg.QueryValueEx(key, "ProxyServer")[0]
-            if server.startswith("http=") or server.startswith("socks="):
+            if server.startswith(("http=", "socks=")):
                 server = server.split(";")[0].split("=", 1)[-1]
             if server:
                 return "http://" + server
-    except Exception:
-        pass
+    except (ImportError, OSError):
+        return detect_local_proxy()
+    return detect_local_proxy()
+
+
+def detect_local_proxy():
     for port in (7897, 7890, 10809):
-        s = socket.socket()
-        s.settimeout(0.4)
         try:
-            s.connect(("127.0.0.1", port))
-            s.close()
-            return f"http://127.0.0.1:{port}"
+            with socket.create_connection(("127.0.0.1", port), timeout=0.4):
+                return f"http://127.0.0.1:{port}"
         except OSError:
-            pass
+            continue
     return ""
 
-def ai_chat(prompt, cfg):
-    """大模型接口调用; 支持 OpenAI兼容(chat/completions) 与 Kimi coding(Responses) 两种协议; 未配置key返回None"""
-    if not cfg.get("key"):
-        return None
-    try:
-        if cfg.get("wire") == "responses":
-            # Kimi coding 等 Responses API 协议
-            url = cfg["api"].rstrip("/") + "/responses"
-            body = json.dumps({"model": cfg.get("model", "kimi-for-coding-highspeed"),
-                               "input": prompt}).encode("utf-8")
-            req = urllib.request.Request(url, data=body, headers={
-                "Content-Type": "application/json", "Authorization": "Bearer " + cfg["key"]})
-            with urllib.request.urlopen(req, timeout=60) as r:
-                data = json.loads(r.read().decode("utf-8"))
-            out = [c["text"] for o in data.get("output", [])
-                   for c in o.get("content", []) if c.get("type") == "output_text"]
-            return "".join(out).strip() or None
-        # 默认: OpenAI 兼容 chat/completions
-        url = cfg["api"].rstrip("/") + "/chat/completions"
-        body = json.dumps({"model": cfg.get("model", "deepseek-chat"),
-                           "messages": [{"role": "user", "content": prompt}],
-                           "temperature": 0.7}).encode("utf-8")
-        req = urllib.request.Request(url, data=body, headers={
-            "Content-Type": "application/json", "Authorization": "Bearer " + cfg["key"]})
-        with urllib.request.urlopen(req, timeout=30) as r:
-            data = json.loads(r.read().decode("utf-8"))
-        return data["choices"][0]["message"]["content"].strip()
-    except Exception as e:
-        print("[AI] 调用失败:", e)
-        return None
 
 def tts_save(text, voice_idx, speed, proxy, path):
     """edge-tts 合成(独立线程里跑)"""
     import edge_tts
+
     voice = VOICES[voice_idx % len(VOICES)]
     rate = speed if speed else "+0%"
     kw = {"rate": rate}
@@ -109,562 +104,1120 @@ def tts_save(text, voice_idx, speed, proxy, path):
     tts = edge_tts.Communicate(text, voice, **kw)
     asyncio.run(tts.save(str(path)))
 
+
 SOVITS_LOCK = threading.Lock()
 
 
 def sovits_save(text, cfg, path):
     """调用本地 GPT-SoVITS 服务, 用克隆音色合成"""
     params = {
-        "text": text, "text_lang": "zh",
-        "ref_audio_path": cfg["sovits_ref"], "prompt_text": cfg["sovits_prompt"],
-        "prompt_lang": "zh", "media_type": "wav",
-        "top_k": 15, "top_p": 1, "temperature": 1,
+        "text": text,
+        "text_lang": "zh",
+        "ref_audio_path": cfg["sovits_ref"],
+        "prompt_text": cfg["sovits_prompt"],
+        "prompt_lang": "zh",
+        "media_type": "wav",
+        "top_k": 15,
+        "top_p": 1,
+        "temperature": 1,
     }
     url = cfg["sovits_url"] + "/tts?" + urllib.parse.urlencode(params)
-    req = urllib.request.Request(url, headers={"Authorization": "Bearer 123456"})
+    req = urllib.request.Request(url)
+    if token := os.environ.get("SOVITS_API_KEY", "").strip():
+        req.add_unredirected_header("Authorization", f"Bearer {token}")
     with urllib.request.urlopen(req, timeout=180) as r:
         data = r.read()
     if not data.startswith(b"RIFF"):
         raise RuntimeError("克隆合成失败: " + data[:200].decode("utf-8", "ignore"))
     Path(path).write_bytes(data)
 
-# ---------------- 主窗口 ----------------
+
+class Jobs(QObject):
+    """Return background results to the Qt GUI thread."""
+
+    done = Signal(object, object, object)
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.done.connect(self.finish, Qt.QueuedConnection)
+
+    def run(self, job, callback):
+        def work():
+            try:
+                result, error = job(), None
+            except Exception as exc:  # noqa: BLE001 - propagate worker failures to Qt
+                result, error = None, exc
+            try:
+                self.done.emit(callback, result, error)
+            except RuntimeError:
+                pass  # application closed
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def finish(self, callback, result, error):
+        callback(result, error)
+
 
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.cfg = load_config()
-        if not self.cfg.get("proxy"):
+        stored, notice = restore_settings(CONFIG_PATH, BASE / "修复版配置.json")
+        self.cfg = {**default_config(), **stored}
+        self.config_unreadable = bool(not stored and notice)
+        if "proxy" not in stored:
             self.cfg["proxy"] = detect_proxy()
-
-        loader = QUiLoader()
-        self.ui = loader.load(str(BASE / "UI" / "Menyun.ui"), self)
-
-        self.ui.setWindowTitle("梦云AI 修复复刻版 v1.0")
-        u = self.ui
-
-        # 状态
-        self.running = False
-        self.paused = False
-        self.hs_queue = []     # 话术队列 [(文本, 来源)]
-        self.msg_queue = []    # 弹幕队列 [(用户, 类型, 内容)]
-        self.play_queue = []   # 播放队列 [(文本, 音频路径)]
-        self.player_busy = False
-        self.finished_audio = []  # TTS线程完成回传 [(文本,路径)]
-        self.lock = threading.Lock()
-
-        # 播放器
-        self.player = QMediaPlayer(self)
-        self.audio_out = QAudioOutput(self)
-        self.player.setAudioOutput(self.audio_out)
-        self.player.playbackStateChanged.connect(self.on_play_state)
-
-        # ---- 话术 tab ----
-        u.hs_list.setColumnCount(2)
-        u.hs_list.setHorizontalHeaderLabels(["文件名称", "简要内容"])
-        u.hs_list.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        u.hs_list.itemClicked.connect(self.hs_show)
-        u.hs_save.clicked.connect(self.hs_save_file)
-        u.hs_cb.clicked.connect(self.hs_load)
-        u.hs_clear.clicked.connect(lambda: u.hs_text.clear())
-        u.hs_add_bd.clicked.connect(self.hs_add_bd)
-        u.hs_chatgp.clicked.connect(self.hs_rewrite)
-
-        # ---- AI话术 tab ----
-        u.AI_hs_cn.clicked.connect(self.ai_gen_hs)
-        u.AI_qa_cn.clicked.connect(self.ai_qa_answer)
-        u.ai_api_url_cn.clicked.connect(self.save_api_setting)
-        u.ape_yc_edit.setPlainText(self.cfg.get("api", ""))
-        u.ape_2d_edit.setPlainText(self.cfg.get("key", ""))
-        u.ape_yc_edit.setPlaceholderText("API地址, 如 https://api.deepseek.com/v1")
-        u.ape_2d_edit.setPlaceholderText("API Key (OpenAI兼容)")
-        u.Api_get_1.setChecked(True)
-        # 把模型名放在 AI问答页的 api 输入框
-        u.chatGML_api_edit.setText(self.cfg.get("model", "deepseek-chat"))
-        u.chatGML_api_edit.setPlaceholderText("模型名, 如 deepseek-chat")
-        u.chatGML_api_cn.setText("保存模型名")
-        u.chatGML_api_cn.clicked.connect(self.save_model)
-        u.chatGML_answer_cn.clicked.connect(self.ai_qa_answer2)
-        u.anchor_name_cn.clicked.connect(self.save_anchor)
-
-        # ---- 音色 tab ----
-        for i, name in enumerate(VOICE_NAMES):
-            getattr(u, f"ys_{i+1}").setText(name)
-        eval(f"u.ys_{self.cfg.get('voice',0)+1}").setChecked(True)
-        for i in range(1, 5):
-            getattr(u, f"ys_spk_{i}").clicked.connect(lambda _, i=i: self.voice_test(i - 1))
-        # --- 克隆音色(音色5): GPT-SoVITS, 绝对定位放在ys_4下方 ---
-        u.ys_5 = QRadioButton(u.tab_2); u.ys_5.setGeometry(640, 625, 115, 19); u.ys_5.setText("音色5")
-        u.ys_spk_5 = QPushButton(u.tab_2); u.ys_spk_5.setGeometry(740, 615, 161, 31); u.ys_spk_5.setText("克隆音色(我的声音)")
-        u.ys_spk_5.clicked.connect(lambda: self.voice_test(4))
-        u.audio_v_edit.setText(self.cfg.get("speed", "+0%"))
-        u.audio_api_add.setPlaceholderText("代理地址(可空), 如 http://127.0.0.1:7890")
-        u.audio_api_add.setText(self.cfg.get("proxy", ""))
-        u.audio_api.clicked.connect(self.save_voice_setting)
-
-        # ---- 弹幕 tab ----
-        u.dm_msg_True.setChecked(True); u.dm_dz_True.setChecked(True)
-        u.dm_jrzbj_True.setChecked(True); u.dm_gz_True.setChecked(True); u.dm_lw_True.setChecked(True)
-        u.dy_start_cn.clicked.connect(self.start_danmu)
-        QShortcut(QKeySequence("Ctrl+D"), u, activated=self.start_danmu)
-
-        # ---- 问答 tab ----
-        u.qa_q_list.setColumnCount(1); u.qa_q_list.setHorizontalHeaderLabels(["问题"])
-        u.qa_a_list.setColumnCount(1); u.qa_a_list.setHorizontalHeaderLabels(["回答"])
-        u.qa_q_list.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        u.qa_a_list.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        u.qa_q_list.itemClicked.connect(self.qa_show_answers)
-        u.qa_q_add_cn.clicked.connect(self.qa_add_q)
-        u.qa_q_del_cn.clicked.connect(self.qa_del_q)
-        u.qa_a_add_cn.clicked.connect(self.qa_add_a)
-        u.qa_a_del_cn.clicked.connect(self.qa_del_a)
-        u.qa_q_save_cn.clicked.connect(self.qa_save_all)
-        u.qa_a_save_cn.clicked.connect(self.qa_save_all)
+        self.setWindowTitle("梦云 AI · 直播工作台")
+        self.setWindowIcon(icon("wave", BLUE, 32))
+        self.setMinimumSize(900, 600)
+        screen = self.screen().availableGeometry()
+        self.resize(min(1240, screen.width() - 24), min(820, screen.height() - 54))
+        self.jobs = Jobs(self)
+        self.ui = u = Studio(self.cfg)
+        self.setCentralWidget(u)
+        self.running = self.paused = False
+        self.hs_queue = []
+        self.msg_queue = []
+        self.play_queue = []
+        self.last_event = {}
+        self.generation = 0
+        self.preview_id = 0
+        self.busy = False
+        self.started = None
+        self.elapsed = 0
+        self.next_play = self.next_job = 0
+        self.last_script = None
+        self.current_q = None
+        self.current_a = -1
         self.qa_data = self.qa_load()
-        self.qa_refresh()
+        self.player = QMediaPlayer(self)
+        self.output = QAudioOutput(self)
+        self.player.setAudioOutput(self.output)
+        self.player.playbackStateChanged.connect(self.play_state)
+        self.player.errorOccurred.connect(self.audio_error)
 
-        # ---- 直播 tab ----
-        u.zb_hs_list.setColumnCount(1); u.zb_hs_list.setHorizontalHeaderLabels(["转化后话术"])
-        u.zb_msg_list.setColumnCount(1); u.zb_msg_list.setHorizontalHeaderLabels(["弹幕消息"])
-        u.zb_play_list.setColumnCount(1); u.zb_play_list.setHorizontalHeaderLabels(["播放音频"])
-        for t in (u.zb_hs_list, u.zb_msg_list, u.zb_play_list):
-            t.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        u.start_play.clicked.connect(self.zb_start)
-        u.pause_play.clicked.connect(lambda: self.zb_set_paused(True))
-        u.resume_play.clicked.connect(lambda: self.zb_set_paused(False))
-        u.stop_play.clicked.connect(self.zb_stop)
-        u.zb_hs_wav_clear.clicked.connect(lambda: self.zb_clear(0))
-        u.zb_msg_wav_clear.clicked.connect(lambda: self.zb_clear(1))
-        u.zb_play_wav_clear.clicked.connect(lambda: self.zb_clear(2))
-        u.clear_all.clicked.connect(self.zb_clear_all)
-        u.play_v_time.setText("10")
-        u.hs_convert_1.setChecked(True)
-        u.Interface_v_edit.setText("50")
-        u.line_user.setText("修复复刻版: 弹幕入口 Ctrl+D 模拟推送")
+        for action in [u.settings, u.model_link, u.ai_config]:
+            action.clicked.connect(self.model_dialog)
+        self.anchor_path = BASE / "db" / "anchor_name.txt"
+        if "anchor" not in self.cfg and self.anchor_path.exists():
+            self.cfg["anchor"] = self.anchor_path.read_text(encoding="utf-8")
+        u.anchor.setText(self.cfg.get("anchor", ""))
+        u.save_anchor.clicked.connect(self.save_anchor)
+        self.update_model()
 
-        # 主循环定时器
+        u.search.textChanged.connect(self.filter_files)
+        u.reload.clicked.connect(self.reload_files)
+        u.new_script.clicked.connect(lambda: self.draft())
+        u.files.currentRowChanged.connect(self.open_script)
+        u.script.textChanged.connect(self.script_changed)
+        u.clear_script.clicked.connect(u.script.clear)
+        u.split.clicked.connect(self.split_script)
+        u.append.clicked.connect(
+            lambda: u.script.appendPlainText(
+                "喜欢这款的朋友可以点开商品链接，选好规格再下单。"
+            )
+        )
+        u.rewrite.clicked.connect(self.rewrite)
+        u.save_script.clicked.connect(self.save_script)
+        QShortcut(
+            QKeySequence("Ctrl+S"),
+            u.script.parentWidget(),
+            context=Qt.WidgetWithChildrenShortcut,
+            activated=self.save_script,
+        )
+        u.create.clicked.connect(self.generate)
+        u.ask.clicked.connect(self.revise)
+        u.prompt.returnPressed.connect(self.revise)
+        u.use.clicked.connect(self.use_result)
+        u.copy.clicked.connect(self.copy_result)
+        u.chat_clear.clicked.connect(u.chat.clear)
+        u.send.clicked.connect(self.chat)
+        u.query.returnPressed.connect(self.chat)
+
+        u.voices.idToggled.connect(self.voice_changed)
+        for i, b in enumerate(u.tests):
+            b.clicked.connect(lambda _, idx=i: self.voice_test(idx))
+        u.voices.button(
+            self.cfg.get("voice", 0) if self.cfg.get("voice", 0) in range(5) else 0
+        ).setChecked(True)
+        u.preview.clicked.connect(lambda: self.voice_test(self.voice_idx()))
+        u.clone_config.clicked.connect(self.clone_dialog)
+        u.save_voice.clicked.connect(self.save_voice)
+        u.voice_link.clicked.connect(lambda: u.go(3))
+
+        u.simulate.clicked.connect(self.start_danmu)
+        QShortcut(QKeySequence("Ctrl+D"), self, activated=self.start_danmu)
+        u.save_rules.clicked.connect(self.save_rules)
+        u.submit.clicked.connect(self.simulate)
+        u.strategy.currentIndexChanged.connect(self.save_strategy)
+        u.qsearch.textChanged.connect(self.filter_questions)
+        u.questions.currentRowChanged.connect(self.select_question)
+        u.answers.currentRowChanged.connect(self.select_answer)
+        u.new_q.clicked.connect(self.new_question)
+        u.add_answer.clicked.connect(self.new_answer)
+        u.delete_q.clicked.connect(self.delete_question)
+        u.delete_answer.clicked.connect(self.delete_answer)
+        u.save_q.clicked.connect(self.save_question)
+
+        u.mode.currentIndexChanged.connect(
+            lambda idx: self.persist("播报模式已保存", mode=idx)
+        )
+        u.interval.editingFinished.connect(self.save_interval)
+        u.start.clicked.connect(self.zb_start)
+        u.pause.clicked.connect(lambda: self.zb_set_paused(True))
+        u.resume.clicked.connect(lambda: self.zb_set_paused(False))
+        u.stop.clicked.connect(self.zb_stop)
+        for i, q in enumerate(u.queues):
+            q.clear.clicked.connect(lambda _, i=i: self.clear_queue(i))
+        u.reset.clicked.connect(self.clear_all)
         self.tick_timer = QTimer(self)
-        self.tick_timer.setInterval(500)
         self.tick_timer.timeout.connect(self.on_tick)
-        self.tick_timer.start()
+        self.tick_timer.start(250)
+        self.refresh_questions()
+        self.load_files()
+        self.update_controls()
+        self.status(
+            notice
+            or f"已加载 {len(self.scripts)} 篇话术，{len(self.qa_data)} 个问答条目"
+        )
 
-        # 初始加载
-        self.hs_load()
+    def status(self, msg):
+        self.ui.feedback.setText(msg)
+        self.ui.feedback.setToolTip(msg)
 
-    # ---------------- 话术 ----------------
-    def hs_files(self):
-        d = DATA / "copywriting"
-        d.mkdir(parents=True, exist_ok=True)
-        return sorted(d.glob("*.txt"))
+    def confirm(self, msg):
+        return (
+            QMessageBox.question(
+                self, "梦云 AI", msg, QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+            )
+            == QMessageBox.Yes
+        )
 
-    def hs_load(self):
+    def save_interval(self):
+        value = self.ui.interval.value()
+        if value != self.cfg.get("interval", 1):
+            self.persist("播放间隔已保存", interval=value)
+
+    def persist(self, msg, **changes):
+        if self.config_unreadable and not self.confirm(
+            "原配置无法读取。确定用当前设置重新保存吗？"
+        ):
+            return False
+        try:
+            candidate, warning = update_settings(
+                CONFIG_PATH, self.cfg, changes, self.config_unreadable
+            )
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(
+                self, "设置未保存", f"请检查目录权限或可用空间。\n{exc}"
+            )
+            return False
+        self.cfg = candidate
+        self.config_unreadable = False
+        self.status(warning or msg)
+        return True
+
+    def model_dialog(self):
+        d, l = settings_dialog(self, "模型设置")
+        d.setMinimumWidth(464)
+        l.setSpacing(9)
+        address = field("https://api.deepseek.com/v1", self.cfg["api"])
+        key = field("留空使用本地模板", self.cfg["key"])
+        key.setEchoMode(QLineEdit.Password)
+        model = field("deepseek-chat", self.cfg["model"])
+        wire = combo(
+            ["Chat Completions", "Responses"], int(self.cfg["wire"] == "responses")
+        )
+        for title, w in [
+            ("接口协议", wire),
+            ("API 地址", address),
+            ("模型名称", model),
+            ("API Key", key),
+        ]:
+            form(l, title, w)
+        result = note("")
+        result.setObjectName("connectionResult")
+        result.setMinimumHeight(38)
+        test = button("测试连接", "live")
+        save = button("保存设置", "save", "primary")
+        cancel = button("取消")
+        legacy = button("导入旧配置", None, "link", h=30)
+        put(
+            l,
+            result,
+            row(note("密钥明文保存在本机，请勿分享配置文件。"), None, legacy),
+            row(test, None, cancel, save),
+        )
+        save.setDefault(True)
+        cancel.clicked.connect(d.reject)
+        test.setAutoDefault(False)
+        legacy.setAutoDefault(False)
+        active = True
+
+        def values():
+            return {
+                "api": address.text().strip(),
+                "key": key.text().strip(),
+                "model": model.text().strip(),
+                "wire": ["chat", "responses"][wire.currentIndex()],
+            }
+
+        def message(text, state="info"):
+            bg, color = {
+                "info": ("#e9edff", "#4050ad"),
+                "good": ("#e0f7ef", "#086b55"),
+                "bad": ("#ffebef", "#af3145"),
+            }[state]
+            result.setStyleSheet(
+                f"background:{bg};color:{color};padding:7px 10px;border-radius:7px;font-size:13px;"
+            )
+            result.setText(text)
+
+        def reset():
+            message("测试会向当前地址发送一条简短请求，可能产生少量费用。")
+
+        def busy(flag):
+            for w in (test, address, model, key, wire, legacy, save):
+                w.setEnabled(not flag)
+            test.setText("测试中…" if flag else "测试连接")
+
+        def finish(reply, error):
+            if not active:
+                return
+            busy(False)
+            ok, detail = reply if not error else (False, "测试失败，请检查模型设置。")
+            message(detail, "good" if ok else "bad")
+
+        def check():
+            cfg = values()
+            issue = validate_model(cfg)
+            if issue:
+                return message(issue, "bad")
+            busy(True)
+            message("正在请求模型，请稍候…")
+            self.jobs.run(lambda: probe_model(cfg), finish)
+
+        def commit():
+            cfg = values()
+            if cfg["key"] and (issue := validate_model(cfg)):
+                return message(issue, "bad")
+            if self.persist("模型设置已保存，下次启动将自动加载", **cfg):
+                self.update_model()
+                d.accept()
+
+        def import_config():
+            name, _ = QFileDialog.getOpenFileName(
+                d, "导入旧版模型设置", "", "配置文件 (*.json *.bak)"
+            )
+            if not name:
+                return
+            try:
+                data = read_settings(Path(name))
+                if not all(k in data for k in ("api", "model", "key")):
+                    raise ValueError
+            except (OSError, ValueError):
+                return message("无法导入，请选择旧版的修复版配置.json。", "bad")
+            address.setText(data["api"])
+            model.setText(data["model"])
+            key.setText(data["key"])
+            wire.setCurrentIndex(int(data.get("wire") == "responses"))
+            message("已填入旧版模型配置，请核对后点击「保存设置」。")
+
+        for edit in (address, key, model):
+            edit.textChanged.connect(reset)
+        wire.currentIndexChanged.connect(reset)
+        reset()
+        test.clicked.connect(check)
+        save.clicked.connect(commit)
+        legacy.clicked.connect(import_config)
+        d.exec()
+        active = False
+        d.deleteLater()
+
+    def update_model(self):
         u = self.ui
-        u.hs_list.setRowCount(0)
-        for f in self.hs_files():
-            brief = f.read_text(encoding="utf-8", errors="ignore")[:30].replace("\n", " ")
-            r = u.hs_list.rowCount(); u.hs_list.insertRow(r)
-            u.hs_list.setItem(r, 0, QTableWidgetItem(f.name))
-            u.hs_list.setItem(r, 1, QTableWidgetItem(brief))
-        self.status("话术库已加载 %d 条" % u.hs_list.rowCount())
-
-    def hs_show(self, item):
-        name = self.ui.hs_list.item(item.row(), 0).text()
-        p = DATA / "copywriting" / name
-        if p.exists():
-            self.ui.hs_text.setPlainText(p.read_text(encoding="utf-8", errors="ignore"))
-
-    def hs_save_file(self):
-        name = "自定义话术_%d.txt" % int(time.time())
-        p = DATA / "copywriting" / name
-        p.write_text(self.ui.hs_text.toPlainText(), encoding="utf-8")
-        self.hs_load(); self.status("已保存 " + name)
-
-    def hs_add_bd(self):
-        text = self.ui.hs_text.toPlainText()
-        self.ui.hs_text.setPlainText(text + "\n喜欢的宝宝赶紧拍,今天下单还送福利,3号链接库存不多了!")
-
-    def hs_rewrite(self):
-        text = self.ui.hs_text.toPlainText()
-        if not text.strip():
-            self.status("话术内容为空"); return
-        ans = ai_chat("请把下面的直播带货话术换个说法,意思不变,更有感染力,直接输出新话术:\n" + text, self.cfg)
-        if ans:
-            self.ui.hs_text.setPlainText(ans)
-            self.status("AI 话术改写完成")
-        else:
-            self.status("AI 未配置,改写失败(请先在AI话术页填API)")
-
-    # ---------------- AI ----------------
-    def save_api_setting(self):
-        self.cfg["api"] = self.ui.ape_yc_edit.toPlainText().strip()
-        self.cfg["key"] = self.ui.ape_2d_edit.toPlainText().strip()
-        save_config(self.cfg); self.status("API 设置已保存")
-
-    def save_model(self):
-        self.cfg["model"] = self.ui.chatGML_api_edit.text().strip() or "deepseek-chat"
-        save_config(self.cfg); self.status("模型名已保存: " + self.cfg["model"])
+        active = bool(self.cfg.get("key"))
+        u.user.setText(u.anchor.text().strip() or "我的直播间")
+        u.model.setText(self.cfg.get("model", "") if active else "本地模板")
+        u.model_name.setText(u.model.text())
+        u.ai_info.setText(
+            "使用已配置的模型生成直播回复。"
+            if active
+            else "尚未配置 API Key，当前使用示例回复。可在模型设置中连接 AI 服务。"
+        )
+        u.source.setText(
+            "根据商品信息生成约 30 秒的口播。"
+            + ("" if active else " 未设置密钥，将使用本地模板。")
+        )
 
     def save_anchor(self):
-        (BASE / "db" / "anchor_name.txt").write_text(self.ui.anchor_name_edit.text(), encoding="utf-8")
-        self.status("主播名已保存")
+        if self.persist("主播名已保存", anchor=self.ui.anchor.text().strip()):
+            self.update_model()
 
-    def ai_gen_hs(self):
+    # 话术库
+    def load_files(self, select=None):
         u = self.ui
-        prompt = (f"你是抖音带货主播,请为商品写一段30秒口播话术,要求口语化、有促单感,直接输出口播内容。\n"
-                  f"商品名称:{u.AI_spmc_hs_edit.toPlainText()}\n原价:{u.AI_yj_hs_edit.toPlainText()}\n"
-                  f"现价:{u.AI_xj_hs_edit.toPlainText()}\n规格:{u.AI_gg_hs_edit.toPlainText()}\n"
-                  f"特点:{u.AI_td_hs_edit.toPlainText()}")
-        ans = ai_chat(prompt, self.cfg)
-        if not ans:
-            ans = (f"宝宝们看过来!{u.AI_spmc_hs_edit.toPlainText()}今天做活动,"
-                   f"原价{u.AI_yj_hs_edit.toPlainText()}现在只要{u.AI_xj_hs_edit.toPlainText()}!"
-                   f"{u.AI_td_hs_edit.toPlainText()}喜欢的赶紧点3号链接,能拍就能送!")
-        u.AI_answer_edit.setPlainText(ans)
+        folder = DATA / "copywriting"
+        folder.mkdir(parents=True, exist_ok=True)
+        self.scripts = {
+            p.name: p.read_text(encoding="utf-8", errors="replace")
+            for p in sorted(folder.glob("*.txt"))
+        }
+        u.files.blockSignals(True)
+        u.files.fill(list(self.scripts.items()))
+        u.files.blockSignals(False)
+        u.file_count.setText(f"{len(self.scripts)} 篇")
+        self.last_script = None
+        self.set_script("", "")
+        u.search.clear()
+        if self.scripts:
+            keys = list(self.scripts)
+            u.files.setCurrentRow(keys.index(select) if select in keys else 0)
+        if not self.running:
+            self.prepare_scripts()
+        self.refresh_queues()
 
-    def ai_qa_answer(self):
-        q = self.ui.AI_question_edit.toPlainText().strip()
-        if not q: return
-        ans = ai_chat("你是抖音带货主播,用一句话(30字内)口语化回答弹幕,直接输出回答:\n" + q, self.cfg)
-        if not ans:
-            ans = "感谢宝宝的问题,这个拍3号链接就对了,能拍我们就能送!"
-        self.ui.AI_answer_edit.setPlainText(ans)
+    def prepare_scripts(self):
+        self.hs_queue = [(v.strip(), k) for k, v in self.scripts.items() if v.strip()]
 
-    def ai_qa_answer2(self):
-        q = self.ui.ChatGML_question_edit_2.toPlainText().strip()
-        if not q: return
-        ans = ai_chat("你是抖音带货主播,用一句话(30字内)口语化回答弹幕,直接输出回答:\n" + q, self.cfg)
-        if not ans:
-            ans = "感谢宝宝的问题,详情点3号链接看,能拍就能送!"
-        self.ui.ChatGML_answer_edit.setPlainText(ans)
+    def filter_files(self, text):
+        for i, (name, content) in enumerate(self.scripts.items()):
+            self.ui.files.setRowHidden(
+                i, text.lower() not in (name + " " + content).lower()
+            )
 
-    # ---------------- 音色 ----------------
+    def set_script(self, name, text):
+        u = self.ui
+        self.last_script = name or None
+        u.filename.setText(name.removesuffix(".txt"))
+        u.script.setPlainText(text)
+        u.script.document().setModified(False)
+        self.script_changed()
+
+    def script_changed(self):
+        self.ui.words.setText(f"{len(self.ui.script.toPlainText().strip())} 字")
+
+    def discard_script(self):
+        u = self.ui
+        return (
+            not u.script.document().isModified()
+            and u.filename.text() == (self.last_script or "").removesuffix(".txt")
+        ) or self.confirm("话术尚未保存，确定放弃修改吗？")
+
+    def reload_files(self):
+        if self.discard_script():
+            self.load_files(self.last_script)
+            self.status("已从本地重新加载话术")
+
+    def open_script(self, index):
+        u = self.ui
+        if index < 0:
+            return
+        if not self.discard_script():
+            u.files.blockSignals(True)
+            u.files.setCurrentRow(
+                list(self.scripts).index(self.last_script) if self.last_script else -1
+            )
+            u.files.blockSignals(False)
+            return
+        name = u.files.item(index).text()
+        self.set_script(name, self.scripts[name])
+
+    def draft(self, content="", name=""):
+        if not self.discard_script():
+            return
+        u = self.ui
+        u.go(1)
+        u.files.setCurrentRow(-1)
+        self.set_script("", content)
+        u.filename.setText(name)
+        u.script.document().setModified(bool(content))
+        u.filename.setFocus()
+
+    def save_script(self):
+        u = self.ui
+        name = u.filename.text().strip().removesuffix(".txt")
+        if not name or name in (".", "..") or re.search(r'[\\/:*?"<>|]', name):
+            return self.status("请填写有效的话术名称，不要包含路径或特殊符号")
+        text = u.script.toPlainText()
+        if not text.strip():
+            return self.status("请先填写话术内容")
+        p = DATA / "copywriting" / (name + ".txt")
+        if (
+            p.exists()
+            and (
+                p.name != self.last_script
+                or p.read_text(encoding="utf-8", errors="replace")
+                != self.scripts.get(p.name)
+            )
+            and not self.confirm("已有同名文件或文件已被修改，确定覆盖吗？")
+        ):
+            return
+        try:
+            p.write_text(text, encoding="utf-8")
+        except OSError as e:
+            return self.status("保存失败，" + str(e))
+        self.load_files(p.name)
+        self.status("已保存 " + p.name + ("，下次开播生效" if self.running else ""))
+
+    def split_script(self):
+        u = self.ui
+        text = re.sub(
+            r"([。！？!?；])(?=[^\n。！？!?；])", r"\1\n", u.script.toPlainText()
+        )
+        u.script.selectAll()
+        u.script.insertPlainText(text)
+
+    def request(self, buttons, prompt, apply):
+        if not buttons[0].isEnabled():
+            return
+        cfg = self.cfg.copy()
+        for btn in buttons:
+            btn.setEnabled(False)
+        self.status("正在生成，请稍候…")
+
+        def receive(answer, error):
+            for btn in buttons:
+                btn.setEnabled(True)
+            self.status(
+                "生成完成"
+                if answer
+                else (
+                    "模型调用失败，使用本地模板" if cfg.get("key") else "已使用本地模板"
+                )
+            )
+            apply(answer)
+
+        self.jobs.run(lambda: ai_chat(prompt, cfg), receive)
+
+    def rewrite(self):
+        u = self.ui
+        text = u.script.toPlainText()
+        if not text.strip():
+            return self.status("请先填写话术内容")
+        original = self.last_script
+
+        def apply(ans):
+            if not ans:
+                return self.status("改写需要可用的 AI 模型，请检查模型设置")
+            if original != self.last_script or u.script.toPlainText() != text:
+                u.result.setPlainText(ans)
+                return self.status("原文已更改，改写结果已放入 AI 写话术页面")
+            u.script.selectAll()
+            u.script.insertPlainText(ans)
+
+        self.request(
+            [u.rewrite], "改写这段直播口播，保持原意，只输出新话术。\n" + text, apply
+        )
+
+    def generate(self):
+        u = self.ui
+        name, price, sale, spec = [
+            w.text().strip() for w in (u.product, u.price, u.sale, u.spec)
+        ]
+        if not name:
+            return self.status("请先填写商品名称")
+        features = u.features.toPlainText().strip()
+        prompt = f"写约30秒的直播口播，只输出话术，不虚构优惠。商品：{name}，原价：{price}，直播价：{sale}，规格：{spec}，特点：{features}"
+        parts = [f"欢迎来到直播间，今天给大家介绍的是{name}。"]
+        if spec:
+            parts.append(f"规格是{spec}。")
+        if features:
+            parts.append(features)
+        if sale:
+            parts.append(
+                (f"原价{price}元，" if price else "") + f"直播间到手价{sale}元。"
+            )
+        parts.append("感兴趣的朋友可以点开商品链接看看详情。")
+        self.request(
+            [u.create, u.ask],
+            prompt,
+            lambda ans: u.result.setPlainText(ans or "\n".join(parts)),
+        )
+
+    def revise(self):
+        u = self.ui
+        q = u.prompt.text().strip()
+        if not q or not u.ask.isEnabled():
+            return
+        draft = u.result.toPlainText()
+
+        def apply(ans):
+            if ans:
+                u.result.setPlainText(ans)
+                if q == u.prompt.text().strip():
+                    u.prompt.clear()
+            else:
+                self.status("请在模型设置中配置可用的 AI 服务，原稿已保留")
+
+        self.request(
+            [u.ask, u.create],
+            f"按要求修改口播或回答问题，直接输出结果。要求：{q}\n原稿：{draft}",
+            apply,
+        )
+
+    def use_result(self):
+        u = self.ui
+        if not u.result.toPlainText().strip():
+            return self.status("请先生成或填写话术")
+        self.draft(u.result.toPlainText(), u.product.text().strip())
+
+    def copy_result(self):
+        if self.ui.result.toPlainText():
+            QApplication.clipboard().setText(self.ui.result.toPlainText())
+            self.status("已复制口播草稿")
+
+    def chat(self):
+        u = self.ui
+        q = u.query.text().strip()
+        if not q or not u.send.isEnabled():
+            return
+        u.query.clear()
+        u.chat.appendPlainText("观众   " + q + "\n")
+
+        def receive(ans):
+            name = u.anchor.text() or "主播"
+            u.chat.appendPlainText(
+                name
+                + "   "
+                + (ans or "（示例）谢谢你的提问，可以告诉我你想了解哪款商品吗？")
+                + "\n"
+            )
+
+        self.request(
+            [u.send],
+            f"你是带货主播{u.anchor.text()}，用一句简短口语回答观众：{q}",
+            receive,
+        )
+
+    # 音色和模拟消息
     def voice_idx(self):
-        # 克隆音色(音色5)优先: 代码setChecked不会互斥, 避免多选时错用edge音色
-        w5 = getattr(self.ui, "ys_5", None)
-        if w5 is not None and w5.isChecked():
-            return 4
-        for i in range(1, 5):
-            w = getattr(self.ui, f"ys_{i}", None)
-            if w is not None and w.isChecked():
-                return i - 1
-        return 0
+        return self.ui.voices.checkedId()
+
+    def voice_changed(self, idx, checked):
+        if not checked:
+            return
+        u = self.ui
+        u.voice_link.setText(" " + VOICE_LABELS[idx] + "  ›")
+        for i, w in enumerate(u.voice_rows):
+            w.setObjectName("voiceRow")
+            bg, border = ("#f0f3ff", "#bdc7ff") if i == idx else ("white", "#e8ecf5")
+            w.setStyleSheet(
+                f"QWidget#voiceRow {{background:{bg};border:1px solid {border};border-radius:10px;}}"
+            )
+        u.speed.setEnabled(idx != 4)
+        u.proxy.setEnabled(idx != 4)
+
+    def clone_dialog(self):
+        d, l = settings_dialog(self, "克隆音色设置")
+        url = field("http://127.0.0.1:9880", self.cfg.get("sovits_url", ""))
+        ref = field("请选择参考音频", self.cfg.get("sovits_ref", ""))
+        browse = button("浏览")
+
+        def choose():
+            name, _ = QFileDialog.getOpenFileName(
+                d, "选择参考音频", "", "音频 (*.wav *.mp3 *.flac)"
+            )
+            if name:
+                ref.setText(name)
+
+        browse.clicked.connect(choose)
+        prompt = field("输入与音频一致的文字", self.cfg.get("sovits_prompt", ""))
+        form(l, "GPT-SoVITS 服务地址", url)
+        form(l, "参考音频", row((ref, 1), browse))
+        form(l, "音频原文", prompt)
+        put(
+            l,
+            note("请使用本人或经授权的声音。参考音频建议为 5 至 10 秒。"),
+            confirm_row(d, "保存设置"),
+        )
+        if d.exec() == QDialog.Accepted:
+            self.persist(
+                "克隆音色设置已保存",
+                sovits_url=url.text().strip().rstrip("/"),
+                sovits_ref=ref.text().strip(),
+                sovits_prompt=prompt.text().strip(),
+            )
+
+    def voice_config(self):
+        return dict(
+            self.cfg,
+            voice=self.voice_idx(),
+            speed=f"{self.ui.speed.value():+d}%",
+            proxy=self.ui.proxy.text().strip(),
+        )
+
+    def save_voice(self):
+        cfg = self.voice_config()
+        self.persist(
+            "已保存音色和语音参数",
+            voice=cfg["voice"],
+            speed=cfg["speed"],
+            proxy=cfg["proxy"],
+        )
 
     def voice_test(self, idx):
-        text = self.ui.ys_text.toPlainText().strip() or "大家好,欢迎来到直播间,今天福利多多!"
-        self.tts_async(text, idx, self.ui.audio_v_edit.text().strip() or "+0%")
-        self.status(f"试听音色{idx+1}合成中...")
+        if self.running:
+            return self.status("请先停止直播，再试听音色")
+        self.preview_id += 1
+        token = self.preview_id
+        self.player.stop()
+        text = self.ui.sample.toPlainText().strip() or "大家好，欢迎来到直播间！"
+        cfg = dict(self.voice_config(), voice=idx)
+        self.status("正在合成试听音频 · " + VOICE_LABELS[idx])
 
-    def save_voice_setting(self):
-        self.cfg["voice"] = self.voice_idx()
-        self.cfg["speed"] = self.ui.audio_v_edit.text().strip() or "+0%"
-        self.cfg["proxy"] = self.ui.audio_api_add.text().strip()
-        save_config(self.cfg); self.status("音色设置已保存")
+        def ready(path, error):
+            if token != self.preview_id or self.running:
+                return
+            if error:
+                return self.status("试听失败，请检查语音服务或代理。" + str(error))
+            self.status("正在试听 · " + VOICE_LABELS[idx])
+            self.play(path)
 
-    # ---------------- 弹幕 ----------------
+        self.jobs.run(lambda: synthesize(text, cfg), ready)
+
+    def save_rules(self):
+        rules = {k: [s.isChecked(), v.value()] for k, (s, v) in self.ui.rules.items()}
+        self.persist("互动规则已保存", rules=rules)
+
     def start_danmu(self):
-        user, ok = QInputDialog.getText(self, "模拟弹幕", "观众昵称:")
-        if not ok or not user: return
-        content, ok = QInputDialog.getText(self, "模拟弹幕", "弹幕内容:")
-        if not ok or not content: return
-        self.push_danmu(user, "comment", content)
+        d, l = settings_dialog(self, "模拟弹幕")
+        name = field("观众昵称", "小云")
+        content = field("输入一条弹幕")
+        form(l, "观众昵称", name)
+        form(l, "评论内容", content)
+        l.addWidget(confirm_row(d, "发送弹幕"))
+        content.setFocus()
+        if d.exec() == QDialog.Accepted:
+            self.push_danmu(name.text().strip(), "comment", content.text().strip())
+
+    def simulate(self):
+        u = self.ui
+        k = list(EVENTS)[u.event.currentIndex()]
+        if self.push_danmu(u.viewer.text().strip(), k, u.comment.toPlainText().strip()):
+            u.comment.clear()
 
     def push_danmu(self, user, dtype, content):
-        with self.lock:
-            self.msg_queue.append((user, dtype, content))
-        self.ui.zb_msg_list.insertRow(0)
-        self.ui.zb_msg_list.setItem(0, 0, QTableWidgetItem(f"[{user}] {content}"))
-        self.status(f"收到弹幕: {user}: {content}")
+        if not user or (not content and dtype == "comment"):
+            self.status("请填写观众昵称和评论内容")
+            return False
+        switch, delay = self.ui.rules[dtype]
+        now = time.monotonic()
+        if (
+            not switch.isChecked()
+            or now - self.last_event.get(dtype, -1e9) < delay.value()
+        ):
+            self.status("该消息类型已关闭或仍在接收间隔内")
+            return False
+        self.last_event[dtype] = now
+        self.msg_queue.append((user, dtype, content or EVENTS[dtype]))
+        self.refresh_queues()
+        self.status("已加入弹幕队列 · " + user)
+        return True
 
-    # ---------------- 问答库 ----------------
+    # 问答库
     def qa_load(self):
         if QA_JSON.exists():
             try:
                 return json.loads(QA_JSON.read_text(encoding="utf-8"))
-            except Exception:
-                pass
+            except (OSError, ValueError) as exc:
+                print("读取问答库失败", exc)
         # 兼容原版 本地问答库.txt 奇数行问题/偶数行回答
         data = {}
         legacy = DATA / "本地问答库.txt"
         if legacy.exists():
-            lines = [l.strip() for l in legacy.read_text(encoding="utf-8", errors="ignore").splitlines() if l.strip()]
+            lines = [
+                l.strip()
+                for l in legacy.read_text(
+                    encoding="utf-8", errors="ignore"
+                ).splitlines()
+                if l.strip()
+            ]
             for i in range(0, len(lines) - 1, 2):
                 data.setdefault(lines[i], []).append(lines[i + 1])
         return data
 
     def qa_save(self):
-        QA_JSON.write_text(json.dumps(self.qa_data, ensure_ascii=False, indent=2), encoding="utf-8")
+        QA_JSON.write_text(
+            json.dumps(self.qa_data, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
 
-    def qa_refresh(self):
+    def save_strategy(self, idx):
+        self.persist("回复模式已保存", strategy=idx)
+
+    def refresh_questions(self, pick=None, answer=0):
         u = self.ui
-        u.qa_q_list.setRowCount(0)
-        for q in self.qa_data:
-            r = u.qa_q_list.rowCount(); u.qa_q_list.insertRow(r)
-            u.qa_q_list.setItem(r, 0, QTableWidgetItem(q))
-        u.qa_a_list.setRowCount(0)
+        self.current_q = None
+        self.current_a = -1
+        u.question.clear()
+        u.answer.clear()
+        u.questions.blockSignals(True)
+        u.questions.fill([(q, f"{len(a)} 条回复") for q, a in self.qa_data.items()])
+        u.questions.blockSignals(False)
+        u.qsearch.clear()
+        if self.qa_data:
+            u.questions.setCurrentRow(
+                list(self.qa_data).index(pick) if pick in self.qa_data else 0
+            )
+            u.answers.setCurrentRow(answer)
+        else:
+            self.new_question()
 
-    def qa_show_answers(self, item):
-        q = item.text()
+    def filter_questions(self, text):
+        for i, (q, answers) in enumerate(self.qa_data.items()):
+            self.ui.questions.setRowHidden(
+                i, text.lower() not in (q + " ".join(answers)).lower()
+            )
+
+    def discard_qa(self, changing_question=True):
         u = self.ui
-        u.qa_a_list.setRowCount(0)
-        for a in self.qa_data.get(q, []):
-            r = u.qa_a_list.rowCount(); u.qa_a_list.insertRow(r)
-            u.qa_a_list.setItem(r, 0, QTableWidgetItem(a))
+        answers = self.qa_data.get(self.current_q, [])
+        original = answers[self.current_a] if 0 <= self.current_a < len(answers) else ""
+        dirty = (
+            changing_question and u.question.text() != (self.current_q or "")
+        ) or u.answer.toPlainText() != original
+        return not dirty or self.confirm("问答尚未保存，确定放弃修改吗？")
 
-    def qa_add_q(self):
-        q = self.ui.qa_q_edit.toPlainText().strip()
-        if q and q not in self.qa_data:
-            self.qa_data[q] = []
-            self.qa_refresh(); self.qa_save()
+    def closeEvent(self, event):
+        if not self.discard_script() or not self.discard_qa():
+            event.ignore()
+            return
+        self.preview_id += 1
+        self.invalidate_audio()
+        self.player.stop()
+        event.accept()
 
-    def qa_del_q(self):
-        r = self.ui.qa_q_list.currentRow()
-        if r >= 0:
-            q = self.ui.qa_q_list.item(r, 0).text()
-            self.qa_data.pop(q, None)
-            self.qa_refresh(); self.qa_save()
+    def select_question(self, index):
+        u = self.ui
+        if not self.discard_qa():
+            u.questions.blockSignals(True)
+            u.questions.setCurrentRow(
+                list(self.qa_data).index(self.current_q) if self.current_q else -1
+            )
+            u.questions.blockSignals(False)
+            return
+        self.current_a = -1
+        u.answer.clear()
+        self.current_q = u.questions.item(index).text() if index >= 0 else None
+        u.question.setText(self.current_q or "")
+        u.delete_q.setEnabled(index >= 0)
+        replies = self.qa_data.get(self.current_q, [])
+        u.answers.fill([(a, "") for a in replies])
+        u.answers.setCurrentRow(0 if replies else -1)
+        self.select_answer(u.answers.currentRow())
 
-    def qa_add_a(self):
-        r = self.ui.qa_q_list.currentRow()
-        if r < 0: self.status("先选一个问题"); return
-        q = self.ui.qa_q_list.item(r, 0).text()
-        a = self.ui.qa_a_edit.toPlainText().strip()
-        if a:
-            self.qa_data[q].append(a); self.qa_show_answers(self.ui.qa_q_list.item(r, 0)); self.qa_save()
+    def select_answer(self, index):
+        u = self.ui
+        if not self.discard_qa(False):
+            u.answers.blockSignals(True)
+            u.answers.setCurrentRow(self.current_a)
+            u.answers.blockSignals(False)
+            return
+        self.current_a = index
+        u.delete_answer.setEnabled(index >= 0)
+        u.answer.setPlainText(u.answers.item(index).text() if index >= 0 else "")
 
-    def qa_del_a(self):
-        qr = self.ui.qa_q_list.currentRow(); ar = self.ui.qa_a_list.currentRow()
-        if qr >= 0 and ar >= 0:
-            q = self.ui.qa_q_list.item(qr, 0).text()
-            if ar < len(self.qa_data.get(q, [])):
-                self.qa_data[q].pop(ar)
-                self.qa_show_answers(self.ui.qa_q_list.item(qr, 0)); self.qa_save()
+    def new_question(self):
+        if self.ui.questions.currentRow() == -1:
+            self.select_question(-1)
+        else:
+            self.ui.questions.setCurrentRow(-1)
+        self.ui.question.setFocus()
 
-    def qa_save_all(self):
-        self.qa_save(); self.status("问答库已保存")
+    def new_answer(self):
+        if self.ui.answers.currentRow() == -1:
+            self.select_answer(-1)
+        else:
+            self.ui.answers.setCurrentRow(-1)
+        self.ui.answer.setFocus()
+
+    def save_question(self):
+        u = self.ui
+        q = u.question.text().strip()
+        a = u.answer.toPlainText().strip()
+        if not q:
+            return self.status("问题不能为空")
+        if q != self.current_q and q in self.qa_data:
+            return self.status("问题已存在，请选择已有问题")
+        answers = self.qa_data.get(self.current_q, []).copy()
+        idx = u.answers.currentRow()
+        if idx >= 0:
+            if not a:
+                return self.status("回复为空，如需删除请点击删除回复")
+            answers[idx] = a
+        elif a:
+            idx = len(answers)
+            answers.append(a)
+        if self.current_q and self.current_q != q:
+            del self.qa_data[self.current_q]
+        self.qa_data[q] = answers
+        self.qa_save()
+        self.refresh_questions(q, idx)
+        self.status("问答已保存")
+
+    def delete_question(self):
+        if self.current_q and self.confirm("确定删除当前问题和关联的全部回复吗？"):
+            del self.qa_data[self.current_q]
+            self.qa_save()
+            self.refresh_questions()
+            self.status("已删除问题")
+
+    def delete_answer(self):
+        i = self.ui.answers.currentRow()
+        if i >= 0 and self.confirm("确定删除当前回复吗？"):
+            self.qa_data[self.current_q].pop(i)
+            self.qa_save()
+            self.refresh_questions(self.current_q)
+            self.status("已删除回复")
 
     def qa_match(self, content):
         for q, answers in self.qa_data.items():
             if q and q in content and answers:
-                return random.choice(answers)
+                return random.choice(answers).replace(
+                    "{cur_time}", time.strftime("%H:%M")
+                )
         return None
 
-    # ---------------- 直播 ----------------
-    def zb_start(self):
+    # 直播控制台
+    def update_controls(self):
         u = self.ui
+        u.start.setVisible(not self.running)
+        u.pause.setVisible(self.running and not self.paused)
+        u.resume.setVisible(self.running and self.paused)
+        u.stop.setVisible(self.running)
+        state = "已暂停" if self.paused else "直播中" if self.running else "未开播"
+        u.badge.setText("●  " + state)
+        u.indicator.setText("●  " + state)
+        self.update_time()
+        self.refresh_queues()
+
+    def update_time(self):
+        total = self.elapsed + (
+            time.monotonic() - self.started if self.started is not None else 0
+        )
+        m, s = divmod(int(total), 60)
+        self.ui.clock.setText(f"{m // 60:02d}:{m % 60:02d}:{s:02d}")
+
+    def refresh_queues(self):
+        u = self.ui
+        u.queues[0].update_items([(src, text) for text, src in self.hs_queue])
+        u.queues[1].update_items(
+            [(name + " · " + EVENTS[k], text) for name, k, text in self.msg_queue]
+        )
+        u.queues[2].update_items([(text, path.name) for text, path in self.play_queue])
+        if not self.running:
+            u.now.setText(
+                f"{len(self.hs_queue)} 篇话术待播   ·   {len(self.msg_queue)} 条待处理弹幕"
+            )
+
+    def zb_start(self):
         if self.running:
-            self.status("直播已在运行"); return
-        self.running, self.paused = True, False
-        # 话术入队: 当前话术库所有文件内容
-        self.hs_queue.clear()
-        for f in self.hs_files():
-            text = f.read_text(encoding="utf-8", errors="ignore").strip()
-            if text:
-                self.hs_queue.append((text, f.name))
-        if not self.hs_queue:
-            self.hs_queue.append(("欢迎来到直播间,今天全场福利,3号链接汉堡约很好吃,能拍就能送!", "默认话术"))
-        self.status("直播已开始,话术%d条入队" % len(self.hs_queue))
+            return
+        self.prepare_scripts()
+        self.preview_id += 1
+        self.player.stop()
+        self.running = True
+        self.started = time.monotonic()
+        self.elapsed = self.next_play = self.next_job = 0
+        self.ui.now.setText("正在准备播报")
+        self.update_controls()
+        self.status("本地播报已启动")
+
+    def zb_set_paused(self, paused):
+        if not self.running or self.paused == paused:
+            return
+        self.paused = paused
+        if paused:
+            self.elapsed += time.monotonic() - self.started
+            self.started = None
+            self.player.pause()
+        else:
+            self.started = time.monotonic()
+            if self.player.playbackState() == QMediaPlayer.PausedState:
+                self.player.play()
+        self.update_controls()
+        self.status("播报已暂停" if paused else "继续播报")
+
+    def invalidate_audio(self):
+        self.generation += 1
+        self.busy = False
+        self.play_queue.clear()
 
     def zb_stop(self):
-        self.running, self.paused = False, False
+        self.running = self.paused = False
+        self.started = None
+        self.elapsed = 0
+        self.invalidate_audio()
+        self.player.stop()
+        self.prepare_scripts()
+        self.update_controls()
         self.status("直播已停止")
 
-    def zb_set_paused(self, p):
-        if self.running:
-            self.paused = p
-            self.status("已暂停" if p else "已恢复")
-
-    def zb_clear(self, which):
-        [self.hs_queue.clear, self.msg_queue.clear, self.play_queue.clear][which]()
-        [self.ui.zb_hs_list.setRowCount, self.ui.zb_msg_list.setRowCount,
-         self.ui.zb_play_list.setRowCount][which](0)
-
-    def zb_clear_all(self):
-        for q in (self.hs_queue, self.msg_queue, self.play_queue):
-            q.clear()
-        for t in (self.ui.zb_hs_list, self.ui.zb_msg_list, self.ui.zb_play_list):
-            t.setRowCount(0)
-        self.status("队列已清空")
-
-    def on_tick(self):
-        # 1) TTS完成的音频入播放队列
-        with self.lock:
-            done, self.finished_audio = self.finished_audio, []
-        for text, path in done:
-            self.play_queue.append((text, path))
-            r = self.ui.zb_play_list.rowCount(); self.ui.zb_play_list.insertRow(r)
-            self.ui.zb_play_list.setItem(r, 0, QTableWidgetItem(text[:40]))
-        # 2) 播放
-        if self.running and not self.paused and not self.player_busy and self.play_queue:
-            text, path = self.play_queue.pop(0)
-            self.ui.zb_play_list.removeRow(0)
-            self.play(path)
-        # 3) 生成: 弹幕优先, 其次话术
-        if self.running and not self.paused:
-            with self.lock:
-                has_msg = bool(self.msg_queue)
-            if has_msg and len(self.play_queue) < 2:
-                self.process_msg()
-            elif self.hs_queue and len(self.play_queue) < 2:
-                self.process_hs()
-
-    def process_msg(self):
-        with self.lock:
-            if not self.msg_queue: return
-            user, dtype, content = self.msg_queue.pop(0)
-        self.ui.zb_msg_list.removeRow(self.ui.zb_msg_list.rowCount() - 1)
-        # 答谢逻辑
-        reply = None
-        if dtype == "gift":
-            reply = f"感谢{user}送的礼物,老板大气!"
-        elif dtype == "follow":
-            reply = f"感谢{user}的关注,欢迎来到直播间!"
-        elif dtype == "enter":
-            reply = f"欢迎{user}进入直播间!"
-        if reply is None:
-            reply = self.qa_match(content)
-        if reply is None:
-            reply = ai_chat(f"你是抖音带货主播,观众{user}说:{content}。用一句话(30字内)口语化回应,直接输出:",
-                            self.cfg)
-        if not reply:
-            reply = f"感谢{user}的留言,喜欢的宝宝点3号链接,能拍就能送!"
-        self.ui.zb_hs_list.insertRow(0)
-        self.ui.zb_hs_list.setItem(0, 0, QTableWidgetItem(f"[回复{user}] {reply}"))
-        self.tts_async(reply, self.voice_idx(), self.ui.audio_v_edit.text().strip() or "+0%")
-
-    def process_hs(self):
-        text, src = self.hs_queue.pop(0)
-        mode = 1 if self.ui.hs_convert_1.isChecked() else (2 if self.ui.hs_convert_2.isChecked() else 3)
-        if mode == 2:
-            new = ai_chat("换一种说法改写以下直播话术,意思不变,直接输出:\n" + text, self.cfg)
-            if new: text = new
-        elif mode == 3:
-            text = random.choice(self.hs_queue)[0] if self.hs_queue else text
-        self.ui.zb_hs_list.insertRow(0)
-        self.ui.zb_hs_list.setItem(0, 0, QTableWidgetItem(f"[{src}] {text[:50]}"))
-        self.tts_async(text[:200], self.voice_idx(), self.ui.audio_v_edit.text().strip() or "+0%")
-        # 循环播放
-        self.hs_queue.append((text, src))
-
-    def ensure_sovits_server(self):
-        """克隆语音服务未启动则自动拉起, 等待就绪"""
-        if getattr(self, "_sovits_ready", False):
-            return True
-        host_port = self.cfg["sovits_url"].split("//")[-1]
-        host, port = host_port.split(":")
-        s = socket.socket(); s.settimeout(1)
-        try:
-            s.connect((host, int(port))); s.close()
-            self._sovits_ready = True
-            return True
-        except OSError:
-            s.close()
-        if getattr(self, "_sovits_starting", False):
-            return False
-        self._sovits_starting = True
-        self.status("克隆语音服务未启动, 正在自动拉起(首次加载约1分钟)...")
-        exe = r"D:\GPT-SoVITS\venv\Scripts\python.exe"
-        subprocess.Popen([exe, "api_v2.py", "-a", host, "-p", port],
-                         cwd=r"D:\GPT-SoVITS",
-                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        for _ in range(180):
-            time.sleep(1)
-            s = socket.socket(); s.settimeout(1)
-            try:
-                s.connect((host, int(port))); s.close()
-                self._sovits_ready = True
-                self.status("克隆语音服务已就绪")
-                return True
-            except OSError:
-                s.close()
-        self.status("克隆语音服务启动超时")
-        return False
-
-    def tts_async(self, text, voice_idx, speed):
-        is_clone = (voice_idx == 4)
-        if is_clone:
-            path = OUT_AUDIO / f"clone_{int(time.time()*1000)}_{random.randint(100,999)}.wav"
+    def clear_queue(self, i):
+        if i == 2:
+            self.invalidate_audio()
         else:
-            proxy = self.ui.audio_api_add.text().strip() or self.cfg.get("proxy", "")
-            path = OUT_AUDIO / f"tts_{int(time.time()*1000)}_{random.randint(100,999)}.mp3"
-        def work():
-            try:
-                if is_clone:
-                    if not self.ensure_sovits_server():
-                        print("[TTS] 克隆服务未就绪, 跳过"); return
-                    with SOVITS_LOCK:
-                        sovits_save(text, self.cfg, path)
-                else:
-                    tts_save(text, voice_idx, speed, proxy, path)
-                with self.lock:
-                    self.finished_audio.append((text, path))
-            except Exception as e:
-                print("[TTS] 失败:", e)
-        threading.Thread(target=work, daemon=True).start()
+            [self.hs_queue, self.msg_queue][i].clear()
+        self.refresh_queues()
+        self.status("已清空队列，本地文件已保留")
+
+    def clear_all(self):
+        if self.confirm("清空全部待处理队列？本地话术文件将保留，下次开播时重新载入。"):
+            self.invalidate_audio()
+            self.hs_queue.clear()
+            self.msg_queue.clear()
+            self.refresh_queues()
+            self.status("全部待处理队列已清空")
 
     def play(self, path):
-        try:
-            self.player.setSource(QUrl.fromLocalFile(str(path)))
-            self.player.play()
-            self.player_busy = True
-        except Exception as e:
-            print("[播放] 失败:", e)
-            self.player_busy = False
+        self.player.setSource(QUrl.fromLocalFile(str(path.resolve())))
+        self.player.play()
 
-    def on_play_state(self, state):
+    def audio_error(self, error, message):
+        self.status("播放失败，" + message)
+
+    def play_state(self, state):
         if state == QMediaPlayer.StoppedState:
-            self.player_busy = False
+            if self.running:
+                self.next_play = time.monotonic() + self.ui.interval.value()
+                self.ui.now.setText("等待下一条播报")
+            else:
+                self.status("试听已结束")
 
-    def status(self, msg):
-        self.ui.statusBar().showMessage(msg)
-        print("[状态]", msg)
+    def on_tick(self):
+        if not self.running or self.paused:
+            return
+        self.update_time()
+        now = time.monotonic()
+        if (
+            self.player.playbackState() == QMediaPlayer.StoppedState
+            and self.play_queue
+            and now >= self.next_play
+        ):
+            text, path = self.play_queue.pop(0)
+            self.ui.now.setText("正在播放  ·  " + text.replace("\n", " ")[:32])
+            self.play(path)
+            self.refresh_queues()
+        if self.busy or len(self.play_queue) >= 2 or now < self.next_job:
+            return
+        if not self.msg_queue and not self.hs_queue:
+            if (
+                not self.play_queue
+                and self.player.playbackState() == QMediaPlayer.StoppedState
+            ):
+                self.ui.now.setText("等待弹幕或话术")
+            return
+        self.enqueue_audio()
+
+    def enqueue_audio(self):
+        cfg = self.voice_config()
+        token = self.generation
+        prompt = None
+        reply = bool(self.msg_queue)
+        if reply:
+            name, kind, content = self.msg_queue.pop(0)
+            text = {
+                "gift": f"感谢{name}送的礼物！",
+                "follow": f"感谢{name}的关注！",
+                "enter": f"欢迎{name}进入直播间！",
+                "like": f"感谢{name}的点赞！",
+            }.get(kind)
+            if not text:
+                strategy = self.ui.strategy.currentIndex()
+                if strategy != 2:
+                    text = self.qa_match(content)
+                if not text and strategy != 1:
+                    prompt = f"你是主播{self.ui.anchor.text()}，请用一句简短口语回复观众{name}的问题：{content}"
+                text = text or f"谢谢{name}的留言！"
+        else:
+            mode = self.ui.mode.currentIndex()
+            idx = random.randrange(len(self.hs_queue)) if mode == 2 else 0
+            text, src = self.hs_queue.pop(idx)
+            self.hs_queue.append((text, src))
+            if mode == 1:
+                prompt = "换一种说法改写直播话术，意思不变，直接输出：\n" + text
+        self.refresh_queues()
+        self.busy = True
+
+        def work():
+            line = (ai_chat(prompt, cfg) if prompt else None) or text
+            return line, synthesize(line, cfg)
+
+        def ready(result, error):
+            if token != self.generation:
+                return
+            self.busy = False
+            if error:
+                self.next_job = time.monotonic() + 5
+                self.status("语音合成失败，5 秒后重试。" + str(error))
+                self.ui.now.setText("请检查音色服务和网络")
+                return
+            self.play_queue.append(result)
+            self.refresh_queues()
+            self.status("语音合成完成")
+
+        self.jobs.run(work, ready)
 
 
-# ---------------- 自检 ----------------
+def ensure_sovits_server(cfg):
+    """Keep the original optional Windows auto-start for the local server."""
+    url = urllib.parse.urlsplit(cfg["sovits_url"])
+    folder = Path(r"D:\GPT-SoVITS")
+    exe = folder / "venv" / "Scripts" / "python.exe"
+    if url.hostname not in ("127.0.0.1", "localhost") or not exe.is_file():
+        return
+    port = url.port or 9880
+
+    def ready():
+        try:
+            with socket.create_connection((url.hostname, port), timeout=1):
+                return True
+        except OSError:
+            return False
+
+    if ready():
+        return
+    subprocess.Popen(
+        [str(exe), "api_v2.py", "-a", url.hostname, "-p", str(port)],
+        cwd=folder,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    for _ in range(180):
+        time.sleep(1)
+        if ready():
+            return
+    raise RuntimeError("克隆语音服务启动超时")
+
+
+def synthesize(text, cfg):
+    clone = cfg["voice"] == 4
+    path = OUT_AUDIO / (str(time.time_ns()) + (".wav" if clone else ".mp3"))
+    if clone:
+        with SOVITS_LOCK:
+            ensure_sovits_server(cfg)
+            sovits_save(text, cfg, path)
+    else:
+        tts_save(text, cfg["voice"], cfg["speed"], cfg["proxy"], path)
+    return path
+
 
 def selftest(win, app):
-    """自动跑一遍: 加载话术->开始直播->推模拟弹幕->等TTS->截图->停止"""
-    out = Path(r"C:\Users\Administrator\Documents\Codex\2026-12-23\https-github-com-meng-yun-ai\work")
-    win.hs_load()
-    # 填一条AI话术(无key也能用模板)
-    win.ui.AI_spmc_hs_edit.setPlainText("汉堡套餐")
-    win.ui.AI_yj_hs_edit.setPlainText("59")
-    win.ui.AI_xj_hs_edit.setPlainText("39.9")
-    win.ui.AI_td_hs_edit.setPlainText("双层牛肉堡+可乐")
-    win.ai_gen_hs()
-    # 加问答
-    win.qa_data["3号链接"] = ["3号链接里有一个汉堡约,很好吃的"]
-    win.qa_save(); win.qa_refresh()
-    win.ui.ys_5.setChecked(True)  # 自检用克隆音色
-    win.zb_start()
-    QTimer.singleShot(2500, lambda: win.push_danmu("小明同学", "comment", "3号链接有什么?"))
-    QTimer.singleShot(5000, lambda: win.push_danmu("榜一姐", "gift", "小心心"))
-    QTimer.singleShot(6000, lambda: win.ui.tabWidget.setCurrentIndex(6))
-    QTimer.singleShot(8000, lambda: win.ui.grab().save(str(out / "rebuild_running.png")))
-    QTimer.singleShot(12000, lambda: win.ui.grab().save(str(out / "rebuild_running2.png")))
-    QTimer.singleShot(15000, lambda: (win.zb_stop(),
-        print("自检结果 播放队列剩余:", len(win.play_queue),
-              "TTS完成:", len(win.finished_audio)),
-        win.grab().save(str(out / "rebuild_final.png")),
-        app.quit()))
+    win.resize(1240, 820)
+    out = BASE / "out" / "screens"
+    out.mkdir(parents=True, exist_ok=True)
+    for i in range(7):
+        win.ui.go(i)
+        app.processEvents()
+        if not win.grab().save(str(out / f"page-{i + 1}.png")):
+            raise OSError(str(out))
+    print("已导出七个页面到", out)
 
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
+    theme(app)
     win = MainWindow()
-    win.ui.resize(1215, 824)
-    win.ui.show()
+    win.show()
     if "--selftest" in sys.argv:
         selftest(win, app)
-    sys.exit(app.exec())
-
-
-
-
-
-
-
-
-
-
-
-
+    else:
+        sys.exit(app.exec())
