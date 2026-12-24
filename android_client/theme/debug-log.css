@@ -1,0 +1,18 @@
+.log-page .log-header {
+  display:grid;grid-template-columns:44px 1fr 44px;gap:8px 0;
+  background:#0c121def;padding:calc(var(--status-bar-height,env(safe-area-inset-top)) + 6px) 12px 12px;
+  border-bottom:var(--dl-line);
+}
+.log-page .log-back {width:44px;height:44px;display:flex;align-items:center;justify-content:center}
+.log-page .log-back .back-arrow {font-size:0}
+.log-page .log-title {text-align:center;font-size:17px}
+.log-page .log-btns {grid-column:1 / -1;display:flex;gap:10px}
+.log-page .log-btn {flex:1;text-align:center;padding:11px 0;background:#193638;border:0;border-radius:12px}
+.log-page .log-btn.danger {background:#2d202b;border:0}
+.log-page .log-btn.danger uni-text {color:#ff97aa}
+.log-page .log-scroll {padding:10px 14px calc(20px + env(safe-area-inset-bottom));min-height:0}
+.log-page .log-line {border-bottom:var(--dl-line);padding:10px 0;overflow-wrap:anywhere}
+.log-page .log-text {font:13px/1.7 monospace;color:#b8c7e2}
+.log-page .log-line.err .log-text {color:#ff8997}
+.log-page .log-line.warn .log-text {color:#ffca8e}
+.log-page .log-line.ok .log-text {color:#52f1d2}

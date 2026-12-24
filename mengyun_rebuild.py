@@ -40,6 +40,7 @@ from model_service import ai_chat, probe_model, validate_model
 from preferences import config_path, read_settings, restore_settings, update_settings
 from studio import EVENTS, VOICE_LABELS, Studio, combo, confirm_row, settings_dialog
 from studio_widgets import BLUE, button, field, form, icon, note, put, row, theme
+from voice_library import PREVIEW, desktop_refs, phone_refs, validate_audio
 
 BASE = Path(__file__).parent
 DATA = BASE / "data"
@@ -176,7 +177,6 @@ class Clip:
     path: Path
     kind: str
     more: bool = False
-    fallback: bool = False
 
 
 class MainWindow(QMainWindow):
@@ -308,6 +308,9 @@ class MainWindow(QMainWindow):
         for i, q in enumerate(u.queues):
             q.clear.clicked.connect(lambda _, i=i: self.clear_queue(i))
         u.reset.clicked.connect(self.clear_all)
+        self.voice_sync = QTimer(self)
+        self.voice_sync.timeout.connect(self.sync_default)
+        self.voice_sync.start(2500)
         self.tick_timer = QTimer(self)
         self.tick_timer.timeout.connect(self.on_tick)
         self.tick_timer.start(100)
@@ -827,7 +830,26 @@ class MainWindow(QMainWindow):
         u.inflection.setChecked(True)
         self.status("调节参数已重置，点击保存音色可保留设置")
 
+    def sync_default(self):
+        # Never interrupt a session or overwrite an unsaved voice selection.
+        if self.running or self.voice_idx() != self.cfg.get("voice", 0) or QApplication.activeModalWidget():
+            return
+        try:
+            disk = read_settings(CONFIG_PATH)
+        except (OSError, ValueError):
+            return
+        keys = ("voice", "sovits_ref", "sovits_prompt", "voice_presets", "mobile_ref_id")
+        if not any(k in disk and disk[k] != self.cfg.get(k) for k in keys):
+            return
+        self.cfg.update({k: disk[k] for k in keys if k in disk})
+        idx = self.cfg.get("voice", 0)
+        if idx in range(5):
+            self.ui.voices.button(idx).setChecked(True)
+            self.status("已同步手机端设置的默认音色")
+
     def clone_dialog(self):
+        if self.running:
+            return self.status("请先停止电脑直播，再修改克隆音色")
         d, l = settings_dialog(self, "克隆音色设置")
         url = field("http://127.0.0.1:9880", self.cfg.get("sovits_url", ""))
         ref = field("请选择参考音频", self.cfg.get("sovits_ref", ""))
@@ -842,6 +864,21 @@ class MainWindow(QMainWindow):
 
         browse.clicked.connect(choose)
         prompt = field("输入与音频一致的文字", self.cfg.get("sovits_prompt", ""))
+        try:
+            voices = list(desktop_refs(self.cfg).values()) + phone_refs(BASE)
+        except (OSError, ValueError, KeyError):
+            self.status("共享音色库暂时不可读，请检查本地状态文件")
+            voices = []
+        library = combo(["当前设置或手动选择"] + [v["name"] for v in voices])
+
+        def select_voice(i):
+            if i > 0:
+                voice = voices[i - 1]
+                ref.setText(voice["reference_path"])
+                prompt.setText(voice["huashu_youhua"])
+
+        library.currentIndexChanged.connect(select_voice)
+        form(l, "电脑与手机共享音色", library)
         form(l, "GPT-SoVITS 服务地址", url)
         form(l, "参考音频", row((ref, 1), browse))
         form(l, "音频原文", prompt)
@@ -851,12 +888,36 @@ class MainWindow(QMainWindow):
             confirm_row(d, "保存设置"),
         )
         if d.exec() == QDialog.Accepted:
-            self.persist(
-                "克隆音色设置已保存",
-                sovits_url=url.text().strip().rstrip("/"),
-                sovits_ref=ref.text().strip(),
-                sovits_prompt=prompt.text().strip(),
-            )
+            source = ref.text().strip()
+            transcript = prompt.text().strip()
+            if not transcript or not source:
+                return self.status("请提供参考录音并填写原文")
+            phone = next((v for v in voices if not v.get("desktop") and
+                          v["reference_path"] == source and v["huashu_youhua"] == transcript), None)
+            changes = dict(sovits_url=url.text().strip().rstrip("/"),
+                           sovits_ref=source, sovits_prompt=transcript,
+                           mobile_ref_id=phone["id"] if phone else None,
+                           voice_presets=desktop_refs(self.cfg))
+            cfg = dict(self.voice_config(), **changes)
+            cfg["voice"] = 4
+            self.ui.clone_config.setEnabled(False)
+            self.status("正在验证参考录音并生成试听，验证通过后保存")
+
+            def check():
+                validate_audio(Path(source), reference=True)
+                return synthesize(PREVIEW, cfg)
+
+            def finish(path, error):
+                self.ui.clone_config.setEnabled(True)
+                if error:
+                    return self.status("未保存克隆音色：" + str(error))
+                if self.running:
+                    return self.status("电脑已开播，保留当前音色，停播后请重新保存")
+                if self.persist("已验证并保存参考音色，可在手机端选择", voice=4, **changes):
+                    self.ui.voices.button(4).setChecked(True)
+                    self.play(path)
+
+            self.jobs.run(check, finish)
 
     def voice_config(self):
         return dict(
@@ -903,11 +964,7 @@ class MainWindow(QMainWindow):
                 return
             if error:
                 return self.status("试听失败，请检查语音服务或代理。" + str(error))
-            label = (
-                "克隆失败，正在试听备用音色 · 晓晓"
-                if idx == 4 and path.suffix == ".mp3"
-                else "正在试听 · " + VOICE_LABELS[idx]
-            )
+            label = "正在试听 · " + VOICE_LABELS[idx]
             self.status(label)
             self.play(path)
 
@@ -1316,8 +1373,7 @@ class MainWindow(QMainWindow):
             [
                 (
                     clip.text,
-                    ("备用音色 · " if clip.fallback else "")
-                    + EVENTS.get(clip.kind, "话术"),
+                    EVENTS.get(clip.kind, "话术"),
                 )
                 for clip in self.play_queue
             ]
@@ -1454,8 +1510,6 @@ class MainWindow(QMainWindow):
                     )
                     self.last_more = clip.more
                 label = "回复评论" if clip.kind == "comment" else "正在播放"
-                if clip.fallback:
-                    label += "（备用音色）"
                 self.ui.now.setText(label + "  ·  " + clip.text.replace("\n", " ")[:32])
                 self.play(clip.path)
                 self.refresh_queues()
@@ -1495,7 +1549,6 @@ class MainWindow(QMainWindow):
                 line,
                 path,
                 "comment",
-                fallback=cfg["voice"] == 4 and path.suffix == ".mp3",
             )
 
         def ready(clip, error):
@@ -1554,7 +1607,7 @@ class MainWindow(QMainWindow):
                 line = text
             path = synthesize(line, cfg)
             return Clip(
-                line, path, kind, more, cfg["voice"] == 4 and path.suffix == ".mp3"
+                line, path, kind, more
             )
 
         def ready(clip, error):
@@ -1626,11 +1679,10 @@ def synthesize(text, cfg):
             with SOVITS_LOCK:
                 ensure_sovits_server(cfg)
                 sovits_save(text, cfg, path)
-        except Exception as e:
-            # 克隆失败自动回退 edge-tts 兜底, 保证弹幕回复不丢
-            print("[TTS] 克隆合成失败, 回退备用声音:", e)
-            path = OUT_AUDIO / (str(time.time_ns()) + ".mp3")
-            tts_save(text, 0, cfg, path)
+            validate_audio(path)
+        except Exception as exc:
+            path.unlink(missing_ok=True)
+            raise ValueError("克隆合成失败，请检查 GPT-SoVITS、模型权重和参考录音，未切换音色") from exc
     else:
         tts_save(text, cfg["voice"], cfg, path)
     return path

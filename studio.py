@@ -41,8 +41,9 @@ from studio_widgets import (
     row,
     symbol,
 )
+from voice_library import BUILTINS
 
-VOICE_LABELS = ["晓晓", "晓伊", "晓涵", "云希", "我的声音"]
+VOICE_LABELS = [*BUILTINS, "我的声音"]
 EVENTS = {
     "comment": "评论",
     "like": "点赞",

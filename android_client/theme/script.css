@@ -1,0 +1,9 @@
+.script-page .info-card:before {
+  content:"AI WRITER";display:block;letter-spacing:2px;color:#5bf2d2;
+  font:600 12px/52px Arial,sans-serif;margin-bottom:10px;
+  background:url("theme:wave") right center/58% 52px no-repeat;
+}
+.script-page .huashu-textarea {font-size:15px;line-height:1.7;height:clamp(160px,27vh,270px)}
+.script-page .result-header {border-bottom:var(--dl-line)}
+.script-page .result-text {color:#e1e9f8;font-size:15px}
+.script-page .copy-btn {padding:9px 14px;background:#1c3841;border:0;border-radius:10px}

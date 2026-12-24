@@ -107,10 +107,10 @@ class ScriptCycle:
         self.cursor = 0
         self.recent = deque(maxlen=24)
 
-    def take(self, cfg, chat, rewrite):
+    def take(self, cfg, chat, rewrite, original_only=False):
         turn, index = divmod(self.cursor, len(self.lines))
         original = self.lines[index]
-        if not turn:
+        if not turn or original_only:
             return original
         recent = [_key(line) for line in self.recent]
         if rewrite and cfg.get("key"):
@@ -118,7 +118,8 @@ class ScriptCycle:
                 "只改写这一句直播口播，口语自然，保留原意、品名、数值、单位、条件和否定词。"
                 "不加承诺、折扣、称呼或新信息，不照搬最近的句子。只输出一句中文。\n"
                 + json.dumps(
-                    {"原句": original, "最近口播": list(self.recent)[-5:]},
+                    {"原句": original, "最近口播": list(self.recent)[-5:],
+                     "表达偏好": str(cfg.get("instructions") or "")[:500]},
                     ensure_ascii=False,
                 )
             )
@@ -166,3 +167,31 @@ class ScriptCycle:
     def commit(self, line):
         self.cursor += 1
         self.recent.append(line)
+
+
+def ignored_viewer(project, name):
+    values = project.get("hushinicheng") or project.get("ignore_nicknames") or ""
+    if isinstance(values, str):
+        values = re.split(r"[\r\n|,，]+", values)
+    return bool(name and normalized(name) in {normalized(v) for v in values if v})
+
+
+def spoken_text(project, text):
+    # Never speak a blocked phrase, even if it was added by a model or a nickname.
+    value = str(text)
+    for word in str(project.get("weijinchi") or "").split("|"):
+        word = word.strip()
+        if word:
+            value = re.sub(re.escape(word), "", value, flags=re.IGNORECASE)
+    if not re.search(r"\w", value):
+        return ""
+    return value.strip()
+
+
+def cohost_line(project, text, index):
+    # A dedicated track can be supplied, otherwise use short transitions without new claims.
+    lines = str(project.get("cohost_script") or "").strip().splitlines()
+    if not lines:
+        lines = (["大家可以把想问的打在评论区。", "对，咱们接着往下看。", "有哪点没听清，也可以再问我们。"]
+                 if not text.endswith(("?", "？")) else ["大家在评论区说说吧。", "我也来看看大家怎么选。"])
+    return spoken_text(project, lines[index % len(lines)])

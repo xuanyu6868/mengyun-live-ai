@@ -1,0 +1,9 @@
+.result-page .section-title {font-size:19px}
+.result-page .section-title:before {content:"";display:inline-block;height:16px;width:4px;margin-right:10px;border-radius:4px;background:#52f1d2}
+.result-page .section-sub.sub-optimizing {color:#a8baff}
+.result-page .section-sub.sub-fail {color:#ff8997}
+.result-page .loading-bar {background:#222a40}
+.result-page .loading-bar-inner {background:var(--dl-accent)}
+.result-page .result-textarea {height:clamp(215px,54vh,560px);font-size:15px;line-height:1.85;letter-spacing:.25px}
+.result-page .copy-btn {border-radius:15px;background:var(--dl-accent);box-shadow:none;height:50px}
+.result-page .copy-btn-text {color:#031915}

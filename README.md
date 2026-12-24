@@ -24,7 +24,7 @@ python mengyun_rebuild.py
 | 直播控制台 | 查看话术、弹幕和播放队列，切换顺序、AI 改写或随机模式，暂停、继续和停止播报 |
 | 话术库 | 搜索、新建、编辑和按句分行。保持原名称保存会更新原文，更名保存会新建文件 |
 | AI 写话术 | 填写商品信息生成草稿，编辑后转到话术库，再保存为文件 |
-| 音色工坊 | 试听四种内置声音和一种克隆声音，调节语速、音高、音量和自然语调，选择播放设备 |
+| 音色工坊 | 试听四种内置声音和共享的参考音色，调节语速、音高、音量和自然语调，选择播放设备 |
 | 弹幕管理 | 设置五类消息开关和最小接收间隔。可用 Ctrl+D 模拟评论 |
 | 问答库 | 编辑问题与多条回复，选择本地优先、仅本地或仅 AI 模式 |
 | AI 问答 | 设置主播名、AI 说话风格和商品资料，输入观众问题预览回复 |
@@ -65,7 +65,9 @@ Windows 在当前账户的 `%LOCALAPPDATA%\MengyunStudio` 保存 `settings.json`
 
 [评论优先、双通道去重与话术轮换的安装和联调说明](android_client/docs/评论与话术更新.md)
 
-此模式保留点蓝 APK 的登录、直播任务、声音克隆、AI 写话术、抖音弹幕和手机音频播放流程，只把原云服务器替换为本电脑。它与上面的电脑直播工作台相互独立：服务器模式不会在电脑上调用 `QMediaPlayer` 播音，而是把合成音频 URL 交给 APK 播放。
+[手机电脑联动更新、打包与真机验收](android_client/docs/手机电脑联动.md)
+
+电脑工作台和 APK 共用本地音色库、模型配置与问答库。电脑服务合成语音并提供媒体地址，手机采集弹幕和播放声音。部署时请同步更新电脑服务并用原始 APK 重新打包。
 
 Android 客户端工程统一位于 `android_client/`：`packages/` 保存安装包，`tools/` 保存构建与验证工具，`build/` 保存中间文件，`docs/` 保存部署说明，`source/` 保存反编译整理的参考源码。核心业务优先阅读 `source/business/app-service.pretty.js`，原始 Web 资源位于 `source/web/`，Java 与 Android 资源分别位于 `source/java/` 和 `source/resources/`。双击 `android_client/tools/构建本地客户端.bat` 可按当前电脑地址重新生成客户端。
 
@@ -73,14 +75,14 @@ Android 客户端工程统一位于 `android_client/`：`packages/` 保存安装
 2. `dianlan_config.json` 设置监听端口、APK 固定账号、密码、Token 和 `public_base_url`。`public_base_url` 必须是手机能访问的电脑地址，默认端口为 `8766`。
 3. 手机与电脑在同一局域网时，Windows 防火墙需要允许 Python 或 TCP 8766 入站。修改电脑 IP 后，要同步修改 `public_base_url` 并重新打包 APK 地址。
 4. 服务启动后，`/health` 返回运行状态，`/docs` 提供接口文档。APK 登录使用配置文件中的固定账号和密码，不开放注册，也不需要卡密。
-5. 发音人列表包含四种 Edge TTS 内置音色。APK 上传参考音频和对应原文后，会生成一个可直接用于 GPT-SoVITS 合成的自定义音色，不执行耗时的模型训练。
+5. 发音人列表包含四种 Edge TTS 内置音色。可上传 3 至 10 秒的授权参考录音和对应原文。GPT-SoVITS 试听通过后保存到共享音色库。克隆失败会提示错误，不自动换声。
 6. 直播任务、上传文件、音色参考音频、合成音频和弹幕记录保存在 `dianlan_data/`。该目录包含客户数据，不要直接公开分享。
-7. 图生话术接口保留，但当前文字模型配置不会伪装成图片识别结果；需要此功能时应配置支持图片的模型。卡密和消耗明细按单客户模式处理。
+7. 图生话术使用电脑配置的视觉模型。可在配置文件中用 `vision_model` 指定同一接口支持的图片模型。个人中心提供电脑、实时通道、模型及语音服务检测。
 
 离线协议测试使用假音频，不访问模型或 TTS 服务：
 
 ```bash
-python -m unittest -v test_dianlan_server test_dianlan_interaction
+python -m unittest -v test_dianlan_server test_dianlan_interaction test_phone_link test_android_theme
 ```
 
 ## 离线检查

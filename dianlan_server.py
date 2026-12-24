@@ -24,7 +24,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, quote, unquote, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 import uvicorn
 from fastapi import (
@@ -38,18 +38,30 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from dianlan_speech import ScriptCycle, answer, comment_fields, normalized, script_lines
-from model_service import ai_chat
+from dianlan_speech import (
+    ScriptCycle,
+    answer,
+    cohost_line,
+    comment_fields,
+    ignored_viewer,
+    normalized,
+    script_lines,
+    spoken_text,
+)
+from model_service import ai_chat, probe_model
+from phone_services import VoiceServices, desktop_library, image_script, rate
+from voice_library import AUDIO_SUFFIXES, set_default_changes
 
 BASE = Path(__file__).resolve().parent
 DEFAULT_CONFIG_PATH = BASE / "dianlan_config.json"
 REPLY_LIMIT = 12
 DUPLICATE_SECONDS = 15
 REPLY_HEAD_START = 2.5
-MAX_UPLOAD_BYTES = 200 * 1024 * 1024
+MAX_UPLOAD_BYTES = 32 * 1024 * 1024
 EVENT_TYPES = {"huanying", "guanzhu", "dianzan", "huifu", "baoshi"}
 
 
@@ -78,6 +90,7 @@ class Settings:
     token: str = "mengyun-dianlan-local-token"
 
     ai_rewrite: bool = False
+    vision_model: str = ""
 
     def resolved(self) -> "Settings":
         if not isinstance(self.ai_rewrite, bool):
@@ -137,12 +150,7 @@ def user_info(settings: Settings) -> dict[str, Any]:
         "nickname": "梦云本地主播",
         "real_name": "梦云本地主播",
         "avatar": "",
-        "compute_minutes": 999999,
-        "balance_hour": 999999,
-        "balance": 999999,
-        "totalLiveHours": 0,
-        "expire_date": "2099-12-31",
-        "tg_money": "0",
+        "local_mode": True,
     }
 
 
@@ -189,6 +197,11 @@ class DesktopBridge:
             pass
         return {**default_config(), **stored}
 
+    def set_default(self, voice):
+        from preferences import config_path, update_settings
+        cfg = self.config()
+        update_settings(config_path(), cfg, set_default_changes(cfg, voice))
+
     def synthesize(self, text: str, config: dict[str, Any]) -> Path:
         from mengyun_rebuild import synthesize
 
@@ -230,7 +243,7 @@ class WSClient:
             self.put_nowait({"type": "ping", "content": [], "timestamp": int(time.time() * 1000)})
 
 
-class LocalLiveEngine:
+class LocalLiveEngine(VoiceServices):
     def __init__(self, settings: Settings, bridge: Any | None = None, data_dir: Path | None = None):
         self.settings = settings
         self.bridge = bridge or DesktopBridge()
@@ -258,6 +271,7 @@ class LocalLiveEngine:
         self.rejected_full = 0
         self.duplicates = 0
         self.projects: dict[str, dict[str, Any]] = {}
+        self.desktop_previews = {}
         self.custom_voices: dict[str, dict[str, Any]] = {}
         self.active_task_id: str | None = None
         self.generation = 0
@@ -270,11 +284,14 @@ class LocalLiveEngine:
         self.last_error = ""
         self.clients: set[WSClient] = set()
         self.last_event_at: dict[str, float] = {}
+        self.next_voice_id = 100
         self._load_state()
+        self.next_voice_id = max(self.next_voice_id, max(map(int, self.custom_voices), default=99) + 1)
 
     def _load_state(self) -> None:
         try:
             raw = json.loads(self.state_path.read_text(encoding="utf-8-sig"))
+            self.next_voice_id = int(raw.get("next_voice_id", 100))
             self.projects = {str(k): dict(v) for k, v in raw.get("projects", {}).items()}
             self.custom_voices = {str(k): dict(v) for k, v in raw.get("voices", {}).items()}
         except FileNotFoundError:
@@ -284,7 +301,7 @@ class LocalLiveEngine:
 
     def _save_state(self) -> None:
         raw = json.dumps(
-            {"projects": self.projects, "voices": self.custom_voices},
+            {"projects": self.projects, "voices": self.custom_voices, "next_voice_id": self.next_voice_id},
             ensure_ascii=False,
             indent=2,
         )
@@ -295,99 +312,54 @@ class LocalLiveEngine:
     def public_file(self, category: str, name: str) -> str:
         return f"{self.settings.public_base_url}/{category}/{quote(name)}"
 
-    def built_in_voices(self) -> list[dict[str, Any]]:
-        names = ["晓晓·内置女声", "小艺·内置女声", "小涵·内置女声", "云希·内置男声"]
-        return [
-            {
-                "id": index + 1,
-                "request_id": index + 1,
-                "name": name,
-                "status": 2,
-                "mp3url": "",
-                "audio_url": "",
-                "built_in": True,
-                "huashu_youhua": "Edge TTS 内置音色，无需上传参考音频",
-            }
-            for index, name in enumerate(names)
-        ]
-
-    def list_voices(self) -> list[dict[str, Any]]:
-        with self.lock:
-            custom = sorted(self.custom_voices.values(), key=lambda item: int(item["id"]))
-        return self.built_in_voices() + custom
-
-    def _next_voice_id(self) -> int:
-        used = [int(value) for value in self.custom_voices] or [99]
-        return max(100, max(used) + 1)
-
-    def resolve_upload(self, url: str) -> Path:
-        value = str(url or "").strip()
-        if not value:
-            raise ValueError("缺少参考音频地址")
-        parsed = urlsplit(value)
-        marker = "/uploads/"
-        if marker not in parsed.path:
-            raise ValueError("参考音频必须先通过 /api/Update/upload 上传")
-        name = Path(unquote(parsed.path.split(marker, 1)[1])).name
-        path = self.upload_dir / name
-        if not path.is_file() or path.parent.resolve() != self.upload_dir.resolve():
-            raise ValueError("上传的参考音频不存在")
-        return path
-
-    def create_voice(self, payload: dict[str, Any]) -> dict[str, Any]:
-        name = str(payload.get("name") or "我的克隆音色").strip()[:80]
-        prompt = str(payload.get("huashu_youhua") or "").strip()[:2000]
-        source_url = str(payload.get("mp3url") or "").strip()
-        if not prompt:
-            raise ValueError("请输入参考音频对应的原文")
-        source = self.resolve_upload(source_url)
-        with self.lock:
-            voice_id = self._next_voice_id()
-            suffix = source.suffix.lower() or ".wav"
-            target = self.voice_ref_dir / f"voice-{voice_id}{suffix}"
-            shutil.copy2(source, target)
-            voice = {
-                "id": voice_id,
-                "request_id": voice_id,
-                "name": name,
-                "status": 2,
-                "mp3url": source_url,
-                "audio_url": source_url,
-                "huashu_youhua": prompt,
-                "reference_path": str(target),
-                "built_in": False,
-                "created_at": utc_now(),
-            }
-            self.custom_voices[str(voice_id)] = voice
-            self._save_state()
-            return dict(voice)
-
-    def delete_voice(self, voice_id: Any) -> bool:
-        key = str(voice_id or "")
-        with self.lock:
-            voice = self.custom_voices.pop(key, None)
-            if voice is None:
-                return False
-            self._save_state()
-        try:
-            Path(voice.get("reference_path", "")).unlink(missing_ok=True)
-        except OSError:
-            pass
-        return True
-
     def save_project(self, payload: dict[str, Any]) -> dict[str, Any]:
         supplied = payload.get("live_broadcast_config_id") or payload.get("task_id")
         with self.lock:
             task_id = str(supplied or (max([int(k) for k in self.projects if k.isdigit()] or [1000]) + 1))
             project = dict(self.projects.get(task_id, {}))
             project.update({key: value for key, value in payload.items() if value is not None})
+            if "zhulitext" in payload:
+                project["product_notes"] = str(payload["zhulitext"] or "")[:2000]
+            elif "product_notes" in payload:
+                project["zhulitext"] = str(payload["product_notes"] or "")[:2000]
+            if "live_voice_clone_id" in payload:
+                project.pop("shengyin_kelong_id", None)
+            if project.get("speed1"):
+                rate(project["speed1"])
+                rate(project.get("speed2") or project["speed1"])
+            if not isinstance(project.get("inflection", True), bool):
+                raise ValueError("自然语调必须为开或关")
+            if len(str(project.get("cohost_script", ""))) > 2000:
+                raise ValueError("助播话术请控制在 2000 字以内")
+            if "pitch" in project and not -40 <= int(project["pitch"]) <= 40:
+                raise ValueError("音高范围为 -40 至 40 Hz")
+            if not 0 <= float(project.get("audio_interval") or 0) <= 30:
+                raise ValueError("播放间隔范围为 0 至 30 秒")
+            if len(str(project.get("weijinchi", ""))) > 2000:
+                raise ValueError("违禁词设置过长")
+            if any(len(w.strip()) == 1 for w in str(project.get("weijinchi") or "").split("|")):
+                raise ValueError("违禁词请至少输入两个字")
+            cfg = self.bridge.config()
+            if not (project.get("live_voice_clone_id") or project.get("shengyin_kelong_id")):
+                project["live_voice_clone_id"] = self.lookup_voice(None, cfg)["id"]
+            for field in ("live_voice_clone_id", "shengyin_kelong_id", "zhuli_yinpin", "zhuliyinpin"):
+                if project.get(field):
+                    self.lookup_voice(project[field], cfg)
             project["task_id"] = int(task_id) if task_id.isdigit() else task_id
             project["id"] = project["task_id"]
             project["config_name"] = str(project.get("config_name") or f"本地直播 {task_id}")
             project["live_duration"] = int(project.get("live_duration") or 0)
             project["updated_at"] = utc_now()
+            previous = self.projects.get(task_id)
             self.projects[task_id] = project
-            self._save_state()
+            try:
+                self._save_state()
+            except OSError:
+                if previous is None:
+                    del self.projects[task_id]
+                else:
+                    self.projects[task_id] = previous
+                raise
             self._activate_locked(task_id)
             return dict(project)
 
@@ -466,30 +438,6 @@ class LocalLiveEngine:
 
     split_script = staticmethod(script_lines)
 
-    def _voice_config(self, project: dict[str, Any]) -> dict[str, Any]:
-        cfg = dict(self.bridge.config())
-        voice_id = str(project.get("live_voice_clone_id") or project.get("shengyin_kelong_id") or "1")
-        voice = next((item for item in self.list_voices() if str(item["id"]) == voice_id), None)
-        if voice is None:
-            raise RuntimeError("直播任务选择的发音人不存在")
-        if voice.get("built_in"):
-            cfg["voice"] = max(0, min(3, int(voice_id) - 1))
-        else:
-            reference = Path(str(voice.get("reference_path") or ""))
-            if not reference.is_file():
-                raise RuntimeError("克隆音色的参考音频不存在")
-            cfg["voice"] = 4
-            cfg["sovits_ref"] = str(reference)
-            cfg["sovits_prompt"] = str(voice.get("huashu_youhua") or "")
-        if project.get("speed1"):
-            try:
-                speed = float(project["speed1"])
-                percent = max(-50, min(100, round((speed - 1.0) * 100)))
-                cfg["speed"] = f"{percent:+d}%"
-            except (TypeError, ValueError, OverflowError):
-                pass
-        return cfg
-
     def _media_item(self, text: str, config: dict[str, Any]) -> dict[str, Any]:
         source = Path(self.bridge.synthesize(text, config))
         if not source.is_file():
@@ -512,7 +460,7 @@ class LocalLiveEngine:
 
     @staticmethod
     def public_audio(item: dict[str, Any]) -> dict[str, Any]:
-        return {key: value for key, value in item.items() if key != "local_path"}
+        return {key: value for key, value in item.items() if key not in ("local_path", "cohost_path")}
 
     def _background_audio(self, text, cfg, generation):
         # Replies use their own single worker. GPT-SoVITS itself already serializes calls.
@@ -554,13 +502,31 @@ class LocalLiveEngine:
                     return
                 project, cycle = dict(self.projects[task_id]), self.cycle
             cfg = self._voice_config(project)
-            text = cycle.take(cfg, ai_chat, self.settings.ai_rewrite)
+            mode = project.get("aimode")
+            rewrite = mode == "全拟人" or (not mode and self.settings.ai_rewrite)
+            for _ in cycle.lines:
+                candidate = cycle.take(dict(cfg, instructions=project.get("wenanbuchong", "")), ai_chat,
+                                       rewrite, original_only=mode == "原文")
+                text = spoken_text(project, candidate)
+                if text:
+                    break
+                cycle.commit("")
+            if not text:
+                raise ValueError("话术被违禁词全部过滤，请修改话术")
             item = self._background_audio(text, cfg, generation)
             if not item:
                 return
+            if project.get("zhuliyinpin"):
+                line = cohost_line(project, text, cycle.cursor)
+                if line:
+                    second = self._background_audio(line, self._voice_config(project, "cohost"), generation)
+                    if second:
+                        item.update(mp3_2=second["mp3"], cohost_text=line, cohost_path=second["local_path"])
             with self.lock:
                 if generation != self.generation:
-                    Path(item["local_path"]).unlink(missing_ok=True)
+                    for field in ("local_path", "cohost_path"):
+                        if item.get(field):
+                            Path(item[field]).unlink(missing_ok=True)
                     return
                 cycle.commit(text)
                 if self.main_job_first and not self.first_pushed and self.clients:
@@ -574,7 +540,9 @@ class LocalLiveEngine:
         except Exception as exc:
             with self.lock:
                 if generation == self.generation:
-                    self.last_error = str(exc)[:500]
+                    self.last_error = str(exc)[:200] if isinstance(exc, ValueError) else "语音合成失败，请检查电脑端语音服务"
+                    self.broadcast({"type": "huashu_youhua_result", "event": "huashu_youhua_result", "code": 0,
+                                    "content": [{"status": 3, "fail_txt": self.last_error}]})
         finally:
             with self.lock:
                 if self.main_synth_job == job:
@@ -637,7 +605,7 @@ class LocalLiveEngine:
         for client in clients:
             client.put_threadsafe(payload, lambda: generation == self.generation)
 
-    def generate_script(self, text: str) -> str:
+    def generate_script(self, text: str) -> tuple[str, bool]:
         value = str(text or "").strip()
         if not value:
             raise ValueError("请输入商品资料或参考话术")
@@ -648,13 +616,13 @@ class LocalLiveEngine:
         )
         answer = ai_chat(prompt, cfg)
         if answer:
-            return answer
+            return answer, True
         return (
             "欢迎大家来到直播间。\n"
             "接下来为大家介绍直播间的商品。"
             f"{value}\n"
             "有需要的朋友可以点开商品链接查看规格和详情，喜欢的话再下单。"
-        )
+        ), False
 
     def answer_question(self, question, project, spoken, previous):
         return answer(question, self.bridge.config(), project, spoken, previous, self.qa_path, ai_chat)
@@ -717,9 +685,25 @@ class LocalLiveEngine:
                 return "inactive"
             now = time.monotonic()
             pending = self.events[lane]
+            project = self.projects[task_id]
+            if project.get("interaction_settings"):
+                if not project.get(kind + "_enabled", True):
+                    return "disabled"
+                raw = project.get(kind)
+                try:
+                    rule = json.loads(raw) if isinstance(raw, str) else raw
+                    seconds = int(rule["pin"]) if isinstance(rule, dict) else 1
+                except (ValueError, TypeError, KeyError):
+                    seconds = 1
+                if seconds <= 0:
+                    return "disabled"
+                if lane != "reply" and now - self.last_event_at.get(kind, -1e9) < seconds:
+                    return "limited"
             key = None
             if lane == "reply":
                 name, question = comment_fields(payload)
+                if ignored_viewer(self.projects[task_id], name):
+                    return "ignored"
                 if not question:
                     return "empty"
                 if str(self.projects[task_id].get("reply_enabled", True)).lower() in {"false", "0", "off"}:
@@ -742,7 +726,9 @@ class LocalLiveEngine:
                 self.recent_questions[key] = None
                 payload = dict(payload, name=name or "朋友", wen=question)
             else:
-                if now - self.last_event_at.get(kind, -1e9) < 2.0 or len(pending) >= 8:
+                if ignored_viewer(self.projects[task_id], payload.get("name")):
+                    return "ignored"
+                if (not project.get("interaction_settings") and now - self.last_event_at.get(kind, -1e9) < 2.0) or len(pending) >= 8:
                     return "limited"
                 self.last_event_at[kind] = now
             pending.append((kind, dict(payload), key))
@@ -778,8 +764,10 @@ class LocalLiveEngine:
                 spoken, previous = self.spoken, self.previous_reply
             try:
                 reply = self.answer_question(payload["wen"], project, spoken, previous) if lane == "reply" else ""
-                text = self.render_event(project, kind, payload, reply)
-                cfg = self._voice_config(project)
+                text = spoken_text(project, self.render_event(project, kind, payload, reply))
+                if not text:
+                    raise ValueError("互动内容已被过滤")
+                cfg = self._voice_config(project, "reply" if lane == "reply" else "main")
                 with self.lock:
                     if generation != self.generation:
                         return
@@ -808,7 +796,7 @@ class LocalLiveEngine:
                     if lane == "reply":
                         self.inflight_reply = None
                         self.recent_questions.pop(key, None)
-                    self.last_error = f"{kind} 合成失败：{str(exc)[:200]}"
+                    self.last_error = str(exc)[:200] if isinstance(exc, ValueError) else f"{kind} 合成失败，请检查语音服务"
                     self.broadcast(
                         {
                             "type": kind + "_result",
@@ -871,7 +859,7 @@ def create_app(settings: Settings, engine: LocalLiveEngine | None = None) -> tup
         allow_headers=["*"],
     )
     app.mount("/media", StaticFiles(directory=live.media_dir), name="media")
-    app.mount("/uploads", StaticFiles(directory=live.upload_dir), name="uploads")
+    # Upload URLs are opaque handles. Never serve raw recordings or private screenshots.
 
     def authenticated(request: Request) -> bool:
         supplied = request.headers.get("token", "")
@@ -892,6 +880,24 @@ def create_app(settings: Settings, engine: LocalLiveEngine | None = None) -> tup
             "websocket": settings.websocket_url,
             "health": "/health",
         }
+
+    @app.get("/studio", include_in_schema=False)
+    async def mobile_studio() -> FileResponse:
+        page = BASE / "android_client" / "studio" / "index.html"
+        if not page.is_file():
+            raise HTTPException(status_code=404, detail="未安装手机工作台页面")
+        return FileResponse(
+            page,
+            media_type="text/html",
+            headers={
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+                "Referrer-Policy": "no-referrer",
+                "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+                "style-src 'self' 'unsafe-inline'; media-src 'self' blob:; "
+                "object-src 'none'; base-uri 'none'; frame-ancestors 'self'",
+            },
+        )
 
     @app.get("/health")
     async def health() -> dict[str, Any]:
@@ -922,22 +928,30 @@ def create_app(settings: Settings, engine: LocalLiveEngine | None = None) -> tup
 
     @app.post("/api/Login/zc")
     async def register(request: Request) -> dict[str, Any]:
-        return fail("单客户本地版不开放注册，请使用电脑配置中的固定账号")
+        return fail("本地版请使用电脑配置中的账号", 410)
 
     @app.get("/api/login/user", dependencies=[Depends(authorized)])
     @app.post("/api/login/user", dependencies=[Depends(authorized)])
     async def get_user() -> dict[str, Any]:
         return ok(user_info(settings))
 
+    def project_result(payload, message):
+        try:
+            return ok(live.save_project(payload), message)
+        except OSError:
+            return fail("电脑无法保存直播配置，请检查磁盘和权限", 500)
+        except (ValueError, TypeError, OverflowError) as exc:
+            return fail(str(exc) if isinstance(exc, ValueError) else "请检查直播参数", 422)
+
     @app.post("/api/project/add", dependencies=[Depends(authorized)])
     async def project_add(request: Request) -> dict[str, Any]:
         payload = await request_data(request)
-        return ok(live.save_project(payload), "创建成功")
+        return project_result(payload, "创建成功")
 
     @app.post("/api/project/restart", dependencies=[Depends(authorized)])
     async def project_restart(request: Request) -> dict[str, Any]:
         payload = await request_data(request)
-        return ok(live.save_project(payload), "重启成功")
+        return project_result(payload, "重启成功")
 
     @app.post("/api/project/lists", dependencies=[Depends(authorized)])
     async def project_lists() -> dict[str, Any]:
@@ -961,15 +975,70 @@ def create_app(settings: Settings, engine: LocalLiveEngine | None = None) -> tup
     @app.post("/api/Business1/sinitiate", dependencies=[Depends(authorized)])
     async def voice_create(request: Request) -> dict[str, Any]:
         try:
-            return ok(live.create_voice(await request_data(request)), "克隆音色已就绪")
+            return ok(await run_in_threadpool(live.create_voice, await request_data(request)), "试听验证通过")
         except (ValueError, OSError) as exc:
-            return fail(str(exc))
+            return fail(str(exc) if isinstance(exc, ValueError) else "电脑保存音色失败", 422)
 
     @app.post("/api/Business1/delete_data", dependencies=[Depends(authorized)])
     async def voice_delete(request: Request) -> dict[str, Any]:
         payload = await request_data(request)
         voice_id = payload.get("id") or payload.get("request_id")
-        return ok({"deleted": True}) if live.delete_voice(voice_id) else fail("内置音色不可删除或自定义音色不存在")
+        try:
+            return ok({"deleted": True}) if live.delete_voice(voice_id) else fail("内置或电脑音色不可在手机删除", 422)
+        except ValueError as exc:
+            return fail(str(exc), 422)
+
+    @app.post("/api/local/library", dependencies=[Depends(authorized)])
+    def library():
+        try:
+            return ok(desktop_library(BASE / "data" / "copywriting", live.bridge.config()))
+        except (OSError, ValueError, TypeError):
+            return fail("电脑端资料读取失败，请检查话术文件和声音参数", 422)
+
+    @app.post("/api/local/preview", dependencies=[Depends(authorized)])
+    async def voice_preview(request: Request):
+        payload = await request_data(request)
+        try:
+            return ok(await run_in_threadpool(live.preview_voice, payload.get("id")))
+        except (ValueError, OSError) as exc:
+            return fail(str(exc) if isinstance(exc, ValueError) else "试听文件写入失败", 422)
+
+    @app.post("/api/local/default-voice", dependencies=[Depends(authorized)])
+    async def default_voice(request: Request):
+        payload = await request_data(request)
+        try:
+            if not payload.get("id"):
+                return fail("请选择默认音色", 422)
+            voice = live.lookup_voice(payload["id"], live.bridge.config())
+            if not voice.get("built_in") and not voice.get("verified"):
+                await run_in_threadpool(live.preview_voice, voice["id"])
+            await run_in_threadpool(live.bridge.set_default, voice)
+            return ok({"id": voice["id"]})
+        except (ValueError, OSError) as exc:
+            return fail(str(exc) if isinstance(exc, ValueError) else "电脑音色设置未保存", 422)
+
+    @app.post("/api/local/check", dependencies=[Depends(authorized)])
+    async def service_check(request: Request):
+        service = (await request_data(request)).get("service")
+        cfg = live.bridge.config()
+        if service == "model":
+            passed, message = await run_in_threadpool(probe_model, cfg)
+        elif service in ("edge", "clone"):
+            try:
+                voices = live.voices_for(cfg)
+                v = voices[0] if service == "edge" else next(
+                    (v for v in voices if not v.get("built_in") and v.get("is_default")),
+                    next((v for v in voices if not v.get("built_in")), None))
+                if not v:
+                    return ok({"ok": False, "message": "请先添加参考录音和原文"})
+                preview = await run_in_threadpool(live.preview_voice, v["id"])
+                return ok({"ok": True, "message": v["name"] + " · 合成和解码通过", "url": preview["mp3two"]})
+            except (ValueError, OSError) as exc:
+                passed, message = False, str(exc) if isinstance(exc, ValueError) else "语音文件不可用"
+        else:
+            return fail("请选择检测服务", 422)
+        return ok({"ok": passed, "message": message})
+
 
     @app.post("/api/Business2/index", dependencies=[Depends(authorized)])
     async def next_script(request: Request) -> dict[str, Any]:
@@ -980,25 +1049,26 @@ def create_app(settings: Settings, engine: LocalLiveEngine | None = None) -> tup
     async def create_script(request: Request) -> dict[str, Any]:
         payload = await request_data(request)
         try:
-            text = await run_in_threadpool(live.generate_script, str(payload.get("text") or ""))
-            return ok({"huashu": text, "text": text, "content": text, "dubao_text": text}, "生成成功")
+            text, used_model = await run_in_threadpool(live.generate_script, str(payload.get("text") or ""))
+            return ok({"huashu": text, "text": text, "content": text, "dubao_text": text, "used_model": used_model},
+                      "生成成功" if used_model else "未获得模型回复，已生成本地模板")
         except (ValueError, OSError) as exc:
-            return fail(str(exc))
+            return fail(str(exc), 422)
 
     @app.post("/api/Business4/index", dependencies=[Depends(authorized)])
     @app.post("/api/Business5/index", dependencies=[Depends(authorized)])
     async def card_key() -> dict[str, Any]:
-        return ok({"activated": True}, "单客户本地版无需卡密")
+        return fail("本地版不提供卡密服务", 410)
 
     @app.post("/api/Index/yhmx", dependencies=[Depends(authorized)])
     @app.get("/api/Index/yhmx", dependencies=[Depends(authorized)])
     async def usage_list() -> dict[str, Any]:
-        return ok([])
+        return fail("本地版不进行计费，暂无账单", 410)
 
     @app.post("/api/Update/upload", dependencies=[Depends(authorized)])
     async def upload(file: UploadFile = File(...)) -> dict[str, Any]:
         suffix = Path(file.filename or "").suffix.lower()
-        allowed = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac", ".opus", ".amr", ".wma", ".png", ".jpg", ".jpeg", ".webp", ".gif"}
+        allowed = AUDIO_SUFFIXES | {".png", ".jpg", ".jpeg", ".webp"}
         if suffix not in allowed:
             raise HTTPException(status_code=400, detail="不支持的上传文件类型")
         name = uuid.uuid4().hex + suffix
@@ -1009,7 +1079,7 @@ def create_app(settings: Settings, engine: LocalLiveEngine | None = None) -> tup
                 while chunk := await file.read(1024 * 1024):
                     size += len(chunk)
                     if size > MAX_UPLOAD_BYTES:
-                        raise HTTPException(status_code=413, detail="上传文件超过 200MB 限制")
+                        raise HTTPException(status_code=413, detail="上传文件超过 32MB 限制")
                     handle.write(chunk)
         except Exception:
             target.unlink(missing_ok=True)
@@ -1023,8 +1093,13 @@ def create_app(settings: Settings, engine: LocalLiveEngine | None = None) -> tup
         return ok({"url": url, "file_url": url, "path": url, "size": size}, "上传成功")
 
     @app.post("/api/che1/recognize", dependencies=[Depends(authorized)])
-    async def image_script() -> dict[str, Any]:
-        return fail("本地版当前模型按文字配置运行，图生话术请先使用支持图片的模型，或改用 AI 写话术")
+    async def recognize_images(request: Request) -> dict[str, Any]:
+        try:
+            result = await run_in_threadpool(image_script, live.bridge.config(), await request_data(request),
+                                             live.upload_dir, settings.vision_model)
+            return ok({"text": result, "huashu": result})
+        except (ValueError, OSError) as exc:
+            return fail(str(exc) if isinstance(exc, ValueError) else "图片读取失败", 422)
 
     @app.post("/api/sv.liveTask/submitTaskRecord")
     async def submit_comment(request: Request) -> dict[str, Any]:
@@ -1035,7 +1110,7 @@ def create_app(settings: Settings, engine: LocalLiveEngine | None = None) -> tup
         if (
             authenticated(request)
             and payload.get("task_id")
-            and kind in {"", "1", "comment", "chat", "huifu", "评论", "弹幕", "webcastchatmessage"}
+            and kind in {"", "1", "2", "comment", "chat", "huifu", "评论", "弹幕", "webcastchatmessage"}
         ):
             result = live.queue_event("huifu", payload)
         await run_in_threadpool(live.record_comment, payload)
@@ -1065,7 +1140,10 @@ def create_app(settings: Settings, engine: LocalLiveEngine | None = None) -> tup
                 if not isinstance(message, dict):
                     continue
                 message_type = str(message.get("type") or "")
-                if message_type == "auth.frontend":
+                if message_type == "probe":
+                    valid = hmac.compare_digest(str(message.get("token") or "").encode(), settings.token.encode())
+                    client.put_nowait({"event": "probe.result", "ok": valid})
+                elif message_type == "auth.frontend":
                     if not hmac.compare_digest(str(message.get("token") or "").encode(), settings.token.encode()):
                         client.put_nowait(
                             {"code": 0, "event": "live.error", "data": {"message": "本地 Token 不正确"}}
@@ -1139,7 +1217,6 @@ def main() -> None:
     print("APK HTTP:", settings.public_base_url)
     print("APK WebSocket:", settings.websocket_url)
     print("登录账号:", settings.account)
-    print("登录密码:", settings.password)
     if args.check:
         return
     app, _ = create_app(settings)

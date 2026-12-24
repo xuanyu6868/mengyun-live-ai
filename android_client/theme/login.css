@@ -1,0 +1,33 @@
+.login-page .login-bg {opacity:.08}
+.login-page .login-mask {background:linear-gradient(180deg,#090c1330,#090c13 70%)}
+.login-page .login-content {
+  padding:calc(var(--status-bar-height,env(safe-area-inset-top)) + 24px) 20px 24px;
+  box-sizing:border-box; justify-content:center;
+}
+.login-page .brand {
+  flex-direction:column; gap:2px; margin:0 0 24px; align-items:center;
+}
+.login-page .brand:before {
+  content:""; display:block; width:100%; min-width:146px; height:clamp(90px,19vh,172px);
+  background:url("theme:orb") center/contain no-repeat;
+}
+.login-page .brand-name {font-weight:700;font-size:24px;letter-spacing:2px}
+.login-page .form-card.glass-card {
+  background:var(--dl-card)!important; border-radius:22px; box-sizing:border-box;
+  padding:20px 18px; max-width:440px; box-shadow:0 20px 60px #0002;
+}
+.login-page .mode-tabs {background:#0b101a;border-radius:14px;margin-bottom:18px}
+.login-page .mode-tab {border-radius:10px;min-height:42px}
+.login-page .mode-tab.active {background:#1c373a}
+.login-page .mode-tab.active .mode-tab-text {color:var(--green-primary)}
+.login-page .input-wrap {height:50px}
+.login-page .login-input {min-width:0}
+.login-page .check-row {min-height:28px}
+.login-page .check-box {flex-shrink:0;border-color:#55627c}
+.login-page .login-btn {height:50px}
+.login-page .footer-tip {margin-top:0;padding-top:26px;text-align:center}
+@media(max-height:630px){
+  .login-page .brand {flex-direction:row;gap:10px;margin-bottom:12px}
+  .login-page .brand:before {min-width:54px;width:54px;height:54px}
+  .login-page .footer-tip {padding-top:14px}
+}

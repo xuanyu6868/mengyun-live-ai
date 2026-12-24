@@ -1,0 +1,38 @@
+.live-page.live-page {padding-left:16px;padding-right:16px}
+.live-page .live-header {margin:0 -16px}
+.live-page .summary-card {
+  display:flex;position:relative;align-items:center;flex-wrap:wrap;
+  background:var(--dl-hero);border:1px solid #274054;border-radius:22px;
+  box-shadow:none;padding:19px 0 0;overflow:hidden;
+}
+.live-page .summary-card:after {
+  content:"";display:block;width:100%;height:clamp(58px,19vw,90px);
+  background:url("theme:wave") center/100% 100% no-repeat;pointer-events:none;
+}
+.live-page .summary-label {color:var(--text-secondary);font-size:12px}
+.live-page .summary-item {min-width:0;gap:5px}
+.live-page .summary-value {font-size:clamp(15px,4.7vw,21px);color:var(--green-primary);overflow-wrap:anywhere;text-align:center}
+.live-page .summary-divider {background:#ffffff19}
+.live-page .room-list {gap:14px}
+.live-page .room-main {flex-direction:column;align-items:stretch;gap:16px}
+.live-page .room-info {gap:6px;padding-left:14px;border-left:3px solid #52f1d2}
+.live-page .room-name {line-height:1.45;overflow-wrap:anywhere}
+.live-page .room-duration {color:var(--text-muted)}
+.live-page .room-actions,.live-page .room-actions-row {align-items:stretch;flex-wrap:wrap}
+.live-page .room-btn {min-height:44px;flex:1 1 auto;padding:0 12px;border-radius:13px;box-sizing:border-box}
+.live-page .room-btn-ghost {border:1px solid #ffffff0c;background:#242d40}
+.live-page .room-btn-ghost-text {color:#ebf1ff;font-weight:600}
+.live-page .room-card-inactive {border:1px dashed #ff89976e}
+.live-page .inactive-badge {width:62px;height:24px;border-radius:8px;border:0}
+.live-page .inactive-badge-text {font-size:12px;color:#ff99a6}
+.live-page .room-empty {margin-top:12px;padding:34px 8px;border-radius:18px;border:1px dashed #303c52}
+.live-page .room-empty-sub {color:#93a4be}
+.live-page .bottom-bar {
+  padding:12px 16px;bottom:calc(3.125rem + env(safe-area-inset-bottom));
+  background:#0c111c;border-top:var(--dl-line);z-index:10;
+}
+.live-page .create-btn {height:50px}
+.live-page .room-actions-row .room-btn:first-child {background:#183b3c;border-color:#2b5758;color:#52f1d2}
+.live-page .room-actions-row .room-btn:first-child .room-btn-ghost-text {color:#67f3d7}
+.live-page .room-actions-row .room-btn:last-child {background:#261c28;border-color:#ff899714;color:#ff94a6;flex-grow:0}
+.live-page .room-actions-row .room-btn:last-child .room-btn-ghost-text {color:#ff99a9}

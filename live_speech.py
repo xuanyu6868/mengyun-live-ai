@@ -59,6 +59,9 @@ def prosody(text, cfg):
         elif ending in ("，", "、", ","):
             rate += 2
             pitch += 1
+    if "rate_bounds" in cfg:
+        low, high = cfg["rate_bounds"]
+        rate = max(low, min(high, rate))
     return max(-90, min(200, rate)), max(-40, min(40, pitch))
 
 
@@ -67,7 +70,7 @@ def reply_prompt(question, cfg, spoken="", previous=""):
     context = json.dumps(
         {
             "主播称呼": cfg.get("anchor", "")[:30],
-            "商品资料": cfg.get("product_notes", "")[:600],
+            "商品资料": cfg.get("product_notes", "")[:2000],
             "刚才的口播": spoken[-200:],
             "上一条回复（仅用于避免重复措辞）": previous[:80],
             "观众评论": question[:200],

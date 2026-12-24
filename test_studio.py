@@ -95,7 +95,10 @@ class StudioTest(unittest.TestCase):
         self.assertEqual(m.read_settings(m.CONFIG_PATH)["anchor"], "小梦")
         u.query.setText("好吃吗")
         u.send.click()
-        QTest.qWait(120)
+        for _ in range(100):
+            if "小梦" in u.chat.toPlainText():
+                break
+            QTest.qWait(20)
         self.assertIn("小梦", u.chat.toPlainText())
         u.chat_clear.click()
         self.assertEqual(u.conversation.currentIndex(), 0)
@@ -156,6 +159,19 @@ class StudioTest(unittest.TestCase):
         self.assertEqual(second.voice_idx(), 4)
         self.assertFalse(second.ui.rules["like"][0].isChecked())
         self.assertEqual(second.ui.strategy.currentIndex(), 1)
+
+    def test_phone_default_sync_respects_session_and_unsaved_choice(self):
+        m.update_settings(m.CONFIG_PATH, self.w.cfg, {"voice": 2})
+        self.w.running = True
+        self.w.sync_default()
+        self.assertEqual(self.w.voice_idx(), 0)
+        self.w.running = False
+        self.w.sync_default()
+        self.assertEqual(self.w.voice_idx(), 2)
+        self.u.voices.button(1).click()
+        m.update_settings(m.CONFIG_PATH, self.w.cfg, {"voice": 3})
+        self.w.sync_default()
+        self.assertEqual(self.w.voice_idx(), 1)
 
     def test_live(self):
         w, u = self.w, self.u

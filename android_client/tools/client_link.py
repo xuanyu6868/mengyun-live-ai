@@ -1,0 +1,281 @@
+"""Guarded edits for the uni-app bundle shipped by the original Android client."""
+
+from pathlib import Path
+
+
+def apply(script):
+    def once(before, after):
+        nonlocal script
+        if script.count(before) != 1:
+            raise ValueError(f"联动补丁定位失败 ({script.count(before)}) {before[:70]}")
+        script = script.replace(before, after)
+
+    def section(first, last, replacement):
+        start = script.index(first)
+        end = script.index(last, start + len(first))
+        if script.count(first) != 1 or end - start > 3000:
+            raise ValueError(f"联动补丁区间错误 {first[:70]}")
+        once(script[start:end], replacement)
+
+    # Network errors, playback and authenticated comment fallback.
+    once(
+        "r?e(o):o&&0===o.code",
+        'o&&o.code===0&&o.data==null?t(new Error(o.msg||"操作失败")):r?e(o):o&&0===o.code',
+    )
+    once(
+        'this._fetch(this.submitUrl,{method:"POST",headers:{"Content-Type":"application/json"}',
+        'this._fetch(this.submitUrl,{method:"POST",headers:dlHeaders(this.submitUrl)',
+    )
+    once('s=r.length>4?r.slice(0,4).join(""):i', "s=i")
+    section(
+        "function(e){const t=W.findIndex((t=>t.kind===e.kind))",
+        "}({url:e,kind:s})",
+        'function(e){dlEnqueue(W,e);if(e.kind==="huifu")h.value++;vt()',
+    )
+    once(
+        's=i in xe?i:"huanying";if(o.mp3)',
+        's=i in xe?i:"huanying";if(o.status===3)return uni.showToast({title:o.fail_txt||"互动合成失败",icon:"none"});if(o.mp3)',
+    )
+    once(
+        "function vt(){if(q)return;",
+        'function vt(){if(q)return;if(we){if(!W.length||W[0].kind!=="huifu"){pt=true;return}$e()}',
+    )
+    once("mt>3&&he&&!F&&!k.value&&!Q", 'mt>3&&e.kind!=="huifu"&&he&&!F&&!k.value&&!Q')
+    once(
+        "ge&&x.value?function(e){const t=()=>{we=!1,$e();",
+        'ge&&x.value&&!W.some(x=>x.kind==="huifu")?function(e){const t=()=>{we=!1,$e();',
+    )
+    # A late prefetch, an announcement ending or a watchdog tick must not skip the gap.
+    section(
+        "const e=()=>{if(he){if(pt)return W.length>0?",
+        "ge&&x.value&&!W.some(",
+        "const e=()=>{if(!he)return;dlUntil=Date.now()+dlGap;if(W.length)return vt();pt=false;ut()};",
+    )
+    section(
+        "function ut(){if(he&&!F)if(k.value)",
+        "function ht(e){if(he&&q)",
+        'function ut(){if(!he||F||we||q||k.value)return;dlAdvance(()=>{if(!he||F||we||q||k.value)return;if(pe){const e=pe,t=me,o=ve;pe=null;me="";ve="";Ie(e,t,o)}else Ve()})}',
+    )
+    once(
+        'he?F||q?(n("log","at stores/live.ts:990"',
+        'he?F||q||we||Date.now()<dlUntil?(n("log","at stores/live.ts:990"',
+    )
+    once("if(D=0,he=!0,pe=null", "if(dlResetGap(),D=0,he=!0,pe=null")
+    once("zt(),he=!1,pe=null", "zt(),dlResetGap(),he=!1,pe=null")
+    once(
+        'try{Et(!1)}catch{}}else n("log","at stores/live.ts:189"',
+        'try{Et(!1)}catch{}if(!F&&!q&&!we)vt()}else n("log","at stores/live.ts:189"',
+    )
+
+    once("M&&q&&(Ct(),q=!1);const e=W.length;", "M&&q&&(Ct(),q=!1);if(we)$e();const e=W.length;")
+    once("45 秒超时自动转 HTTP 兜底", "3 秒超时自动转 HTTP 兜底")
+    once("45 秒未收到第一条话术 WS 推送", "3 秒未收到第一条话术 WS 推送")
+    once("ie||Ve())}),45e3)", "ie||Ve())}),3e3)")
+    once("c.value.map((e=>e.url||e.local))", "c.value.map((e=>e.local))")
+    # Script writing is synchronous HTTP. Do not consume the first live WS clip.
+    once("i.start(),d=i.onMessage(h)", "d=null")
+    section(
+        "const t=await Q(e);t&&t.length>0?",
+        "}catch(t){s.value=!1,uni.showToast",
+        'const t=await dlPost("Business3/create_huashu",{text:e});a.value=t.text;l.value=true;s.value=false;uni.showToast({title:t.used_model?"生成完成":"模型未回复，已使用本地模板",icon:"none"})',
+    )
+    once('Rt="不使用"', 'Rt="跟随主播"')
+    once("e.toDisplayString(Rt)),x.value?", 'e.toDisplayString("不使用")),x.value?')
+    # Both pickers and the voice management screen use the server's real catalogue.
+    section(
+        'const o=await R("/api/Business1/sinitiate"',
+        "}(i.value.trim(),r.value.trim(),s.value)",
+        'return dlPost("Business1/sinitiate",{name:e,huashu_youhua:t,mp3url:n})',
+    )
+    once("克隆任务已提交，请稍后刷新查看结果", "合成验证通过，可点击试听")
+    once("克隆中...", "正在合成验证…")
+    once("请先上传 mp3 文件", "请先上传 3 至 10 秒的录音")
+    once("}}p();let m=null,v=0;", "}}dlOnShow(p);let m=null,v=0;")
+    once("g(),N&&(N.destroy(),N=null)", "dlStop(),g(),N&&(N.destroy(),N=null)")
+    once(
+        "e.toDisplayString(u(t.status))",
+        'e.toDisplayString(t.built_in?"内置":t.status===3?"待验证":u(t.status))',
+    )
+    section(
+        "t.mp3two?(e.openBlock()",
+        'e.createElementVNode("view",{class:e.normalizeClass(["btn-delete"',
+        'dlVoiceActions(e,t,p,E),t.built_in||t.desktop?e.createCommentVNode(""):',
+    )
+    once("function M(){if($)", "function M(){dlStop();if($)")
+    section(
+        "function F(e){const t=D(e);if(String(B.value)", "function P(){M()", "function F(e){dlListen(e,B)}"
+    )
+    once(
+        "O.value=await Bt(1,100)",
+        "O.value=await Bt(1,100);if(!y.value&&!v.value){const chosen=O.value.find(x=>x.is_default);if(chosen){w.value=chosen;y.value=D(chosen)}}",
+    )
+    for name in ("b", "E"):
+        old = "e.toDisplayString(t.name),1),String(" + name + ".value)===String(D(t))?"
+        once(
+            old,
+            old.replace(
+                "1),String",
+                '1),dlButton(e,B.value===D(t)?"停止":"试听",e.withModifiers(()=>F(t),["stop"])),String',
+            ),
+        )
+    once("w.value=e,y.value=D(e),A.value=!1", "M(),w.value=e,y.value=D(e),A.value=!1")
+    once("k.value=e,b.value=D(e),_.value=!1", "M(),k.value=e,b.value=D(e),_.value=!1")
+    once("N.value=e,E.value=D(e),x.value=!1", "M(),N.value=e,E.value=D(e),x.value=!1")
+
+    # Project-specific settings must survive editing, clearing and restarting a room.
+    once("fe.value=1.3,he.value=1.3", "fe.value=1,he.value=1")
+    once("fe=e.ref(1.3),he=e.ref(1.3)", "fe=e.ref(1),he=e.ref(1)")
+    once(
+        'me=e.ref(0),ve=e.ref(""),ge=e.ref(',
+        'me=e.ref(0),ve=e.ref(""),dlPitch=e.ref(0),dlTone=e.ref(true),dlCo=e.ref(""),ge=e.ref(',
+    )
+    once('e.zhulitext=""', "e.zhulitext=V.value.trim()")
+    once(
+        'V.value=o.zhulitext??o.customer_desc??""',
+        'V.value=o.zhulitext??o.product_notes??o.customer_desc??""',
+    )
+    once(
+        "e.audio_interval=me.value,ve.value.trim()&&(e.weijinchi=ve.value.trim())",
+        "e.audio_interval=Number(me.value)||0,e.weijinchi=ve.value.trim(),e.pitch=dlPitch.value,e.inflection=dlTone.value,e.cohost_script=dlCo.value",
+    )
+    once(
+        've.value=o.weijinchi??o.banned_words??""',
+        've.value=o.weijinchi??o.banned_words??"",me.value=Number(o.audio_interval)||0,dlPitch.value=Number(o.pitch)||0,dlTone.value=o.inflection!==false,dlCo.value=o.cohost_script||""',
+    )
+    once("i.cohostVoiceEnabled=!!E.value", "dlGap=1000*Number(me.value||0),i.cohostVoiceEnabled=!!E.value")
+    once(
+        'e.createCommentVNode("",!0),e.createElementVNode("view",{class:"ban-section"}',
+        'dlSettings(e,me,dlPitch,dlTone,dlCo),e.createElementVNode("view",{class:"ban-section"}',
+    )
+    anchor = 'e.createElementVNode("view",{class:"config-header"},[e.createVNode(r,{name:"bolt"})'
+    once(
+        anchor,
+        'dlButton(e,"从电脑读取话术、商品或声音参数",()=>dlImport(T,V,fe,he,me,dlPitch,dlTone)),' + anchor,
+    )
+    section('default:"&昵称&{家人|宝宝}，#答案#', ',hint:"用 #答案#', 'default:"#答案#"')
+    once("for(const n of ge.value)if(n.text.trim()){", "for(const n of ge.value){")
+    once(
+        "e[n.key]=JSON.stringify({text:n.text,pin:String(t)})",
+        'e[n.key]=JSON.stringify({text:n.text,pin:String(t)});if(n.key==="huifu")e.reply_enabled=t>0',
+    )
+    once('const se=[{label:"欢迎"', 'const se=e.reactive([{label:"欢迎"')
+    once('value:"time",checked:!0}],ae=e.ref', 'value:"time",checked:!0}]),ae=e.ref')
+    once(
+        'const l={huanying:["huanying"',
+        'se[0].checked=o.huanying_enabled!==false;se[1].checked=o.reply_enabled!==false;se[2].checked=o.baoshi_enabled!==false;const l={huanying:["huanying"',
+    )
+    once(
+        'e.zhuliyinpin=E.value||"";',
+        'e.zhuliyinpin=E.value||"";e.interaction_settings=true;e.aimode=K.value;e.huanying_enabled=se[0].checked;e.baoshi_enabled=se[2].checked;',
+    )
+    once("e.reply_enabled=t>0", "e.reply_enabled=se[1].checked&&t>0")
+    once("i.setBaoshiFreq(a)", "i.setBaoshiFreq(se[2].checked?a:0)")
+    section(
+        'Z=[{label:"全自由"',
+        "Q=e.computed((()=>K.value))",
+        'Z=[{label:"按原文",value:"原文"},{label:"本地轮换",value:"轮换"},{label:"AI 改写",value:"全拟人"}],K=e.ref("轮换"),',
+    )
+    section(
+        'function ie(){te.value="【你是谁】',
+        "const re=e.ref(!1);",
+        'function ie(){te.value="像在店里招呼客人，句子简短，保留原有价格和使用条件。不要虚构优惠。"}',
+    )
+    once('class:"qr-title"},"全拟人"', 'class:"qr-title"},"AI 改写"')
+    once(
+        "模式说明：全拟人模式文案更贴近真实，刚开始需要更长时间",
+        "首轮按原文讲解，之后使用电脑模型调整表达。模型不可用时改用本地轮换。",
+    )
+    once('key:"huifu",label:"4. 回复语",text:"",freq:60', 'key:"huifu",label:"4. 回复语",text:"",freq:1')
+    once(
+        'e.renderList("baoshi"===t.key?de:ue,',
+        'e.renderList("huifu"===t.key?[{label:"评论优先",value:1},{label:"不回复",value:0}]:"baoshi"===t.key?de:ue,',
+    )
+    once(
+        'if(!Number.isNaN(t)){const n="baoshi"===e.key?de:ue;',
+        'if(!Number.isNaN(t)){if(e.key==="huifu"){e.freq=t>0?1:0;continue}const n="baoshi"===e.key?de:ue;',
+    )
+    once(
+        "用 | 隔开；严禁填写单个汉字或字符的违禁词，前端不会强制阻拦，但后台会直接忽略单字符违禁词。",
+        "用 | 分隔，每个词至少两个字。主讲、助播和评论回复在合成前都会过滤。",
+    )
+    once(
+        "function ye(){ce.value=!1}",
+        """function ye(){ce.value=!1}
+    let dlRestore=()=>{};
+    function dlOpen(advanced){
+      const refs=advanced?[fe,he,me,dlPitch,dlTone,dlCo,ve,ge]:[ae,K,te];
+      const saved=JSON.parse(JSON.stringify(refs.map(ref=>ref.value)));
+      const checked=se.map(item=>item.checked);
+      dlRestore=()=>{
+        refs.forEach((ref,index)=>ref.value=saved[index]);
+        se.forEach((item,index)=>item.checked=checked[index]);
+        if(advanced)ye();else le();
+      };
+      if(advanced)ce.value=true;else G.value=true;
+    }""",
+    )
+    once("n[8]||(n[8]=e=>G.value=!0)", "n[8]||(n[8]=e=>dlOpen(false))")
+    once("n[9]||(n[9]=e=>ce.value=!0)", "n[9]||(n[9]=e=>dlOpen(true))")
+    for dialog in ("le", "ye"):
+        for button in ("adv-btn adv-btn-cancel", "adv-close-btn", "adv-backdrop"):
+            anchor = 'class:"' + button + '",onClick:'
+            once(anchor + dialog + "}", anchor + "dlRestore}")
+    # No local account provisioning, credits or billing.
+    section(
+        'e.createElementVNode("view",{class:"mode-tabs"}',
+        'e.createElementVNode("view",{class:"form-item"}',
+        'e.createElementVNode("text",{class:"dl-title"},"使用电脑配置的账号登录"),',
+    )
+    section(
+        'e.createElementVNode("view",{class:"balance-card gradient-card"}',
+        'e.createElementVNode("view",{class:"stat-row glass-card",onClick:p}',
+        "dlStatusCard(e),",
+    )
+    once('class:"stat-row glass-card",onClick:p', 'class:"stat-row glass-card",onClick:dlDiagnostics')
+    once('class:"stat-label"},"消耗明细"', 'class:"stat-label"},"检测电脑、实时通道与语音服务"')
+    section(
+        's.value?(e.openBlock(),e.createElementBlock("view",{key:0,class:"recharge-overlay"',
+        'e.createVNode(_,{active:"profile"})',
+        "",
+    )
+    once(
+        'function m(e){uni.showToast({title:"功能开发中",icon:"none"})}',
+        'function m(){dlMessage("本地账号","账号和密码由电脑端配置。更改后请退出并重新登录。")}',
+    )
+    once("n[2]||(n[2]=e=>m())", 'n[2]||(n[2]=e=>uni.navigateTo({url:"/pages/tutorial/tutorial"}))')
+    once(
+        "n[3]||(n[3]=e=>m())",
+        'n[3]||(n[3]=e=>dlMessage("点蓝 AI · 本地版","电脑生成话术与语音，手机采集弹幕并播放。"))',
+    )
+    section(
+        'e.createElementVNode("view",{class:"room-card room-card-inactive"}',
+        'E.value?(e.openBlock(),e.createElementBlock("view",{key:0,class:"bottom-bar"}',
+        "]),",
+    )
+    section(
+        'N.value?(e.openBlock(),e.createElementBlock("view",{key:2,class:"del-overlay"',
+        '])}}}),[["__scopeId","data-v-148bc692"]]',
+        'e.createCommentVNode("")',
+    )
+    section('e.includes("重复开播")?uni.showModal(', 'uni.showToast({title:e||"创建失败"', "")
+    once("激活直播位后即可创建直播间", "点击下方按钮新建直播间")
+    once(
+        'e.toDisplayString(w.value),1),e.createElementVNode("text",{class:"summary-label"},"有效期"',
+        'e.toDisplayString(s.value.length),1),e.createElementVNode("text",{class:"summary-label"},"直播间数量"',
+    )
+    once(
+        "可根据提供的商品信息和注意事项，花费几分钟时间生成一篇2000字以上的直播话术，修正之后用于全自由、半自由讲解。本功能仅对充值会员开放每次收费1小时算力。",
+        "根据商品信息和注意事项生成直播话术。使用电脑配置的模型时，服务商可能收取接口费用。",
+    )
+    once(
+        "else if(0!==p.value.length){u.value=!0,d.value=0",
+        'else if(0!==p.value.length){if(!await dlConfirm("发送截图给视觉模型","截图将由电脑转发给配置的模型服务商，可能产生费用。请先遮挡私人信息。"))return;u.value=!0,d.value=0',
+    )
+    section(
+        '(e.openBlock(),e.createElementBlock("view",{key:2,class:"cost-row"}', "u.value?(e.openBlock()", ""
+    )
+    once(
+        "function B(e,t={}){",
+        Path(__file__).with_suffix(".js").read_text(encoding="utf-8") + "function B(e,t={}){",
+    )
+    return script

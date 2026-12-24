@@ -1,0 +1,26 @@
+.dl-root .float-bubble {background:linear-gradient(145deg,#194858,#212144);border:1px solid #55f3d094;box-shadow:0 6px 20px #06101c80}
+.dl-root .float-panel,.dl-root .float-waiting {
+  background:#101620;border:1px solid #314554;border-radius:18px;
+  box-shadow:0 12px 30px #02091455;color:#e9f3ff;
+}
+.dl-root .float-header {background:#1b303a;border-bottom:1px solid #ffffff0d}
+.dl-root .float-title,.dl-root .float-live-text {color:#57f0d1}
+.dl-root .float-live-dot {background:#52f1d2;box-shadow:0 0 7px #52f1d2aa}
+.dl-root .float-collapse {background:#ffffff0e;color:#f0f4ff;border-radius:12px}
+.dl-root .float-stat-val {color:#ecf4ff;font-variant-numeric:tabular-nums}
+.dl-root .float-stat-label,.dl-root .float-status-label,.dl-root .float-debug-text {color:#a8b8cf}
+.dl-root .float-status-val,.dl-root .float-switch.on .float-switch-label {color:#55efcf}
+.dl-root .float-platform-item {border-color:#ffffff14;background:#1c2536;color:#b4c2da}
+.dl-root .float-platform-item.active,.dl-root .float-paste-btn {background:#163938;border-color:#328177;color:#5af0d1}
+.dl-root .float-liveid-input {background:#090f19;border:1px solid #ffffff20;color:#f4f7ff}
+.dl-root .float-clear-btn,.dl-root .float-close-btn {background:#301e2b;border-color:#ff89972e;color:#ff96a6;box-shadow:none}
+.dl-root .float-switch.on .float-switch-track {background:#4ce2c2}
+.dl-root .float-switch.busy .float-switch-track {background:#ecb755}
+.dl-root .float-debug-err {color:#ff8997}
+
+.dl-root .float-liveid-input {min-width:0;flex:1 1 0;width:0}
+.dl-root .float-stat {min-width:0}
+.dl-root .float-platform-item {min-width:0}
+.dl-root .float-switch-label {color:#b2bfd5}
+.dl-root .float-panel {max-width:calc(100vw - 8px)}
+.dl-root .float-panel#floatPanel {max-width:100%}

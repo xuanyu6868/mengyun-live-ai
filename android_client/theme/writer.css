@@ -1,0 +1,19 @@
+.dl-root .content {padding:16px 16px calc(28px + env(safe-area-inset-bottom))}
+.dl-root .info-card {
+  border-radius:19px;box-shadow:none;box-sizing:border-box;
+  border:1px solid #25394d; padding:17px 16px;background:var(--dl-hero);
+}
+.dl-root .info-text {font-size:13px;line-height:1.8;color:#bdcce2}
+.dl-root .step-badge {
+  background:#173434;box-shadow:none;padding:5px 12px;border-radius:9px;
+  border:1px solid #53ecd313;margin-top:22px;
+}
+.dl-root .step-badge .step-text {color:#56efd1;font-size:12px}
+.dl-root .step-badge-2 {background:#272842}
+.dl-root .step-badge-2 .step-text {color:#b5a6ff}
+.dl-root .section-title {display:block;line-height:1.5;font-size:16px;color:var(--text-primary)}
+.dl-root .section-sub {display:block;font-size:13px;line-height:1.65;color:var(--text-muted);min-width:0}
+.dl-root .sub-row {gap:8px;flex-wrap:wrap;align-items:center}
+.dl-root .textarea-wrap {background:var(--dl-card);border:var(--dl-line);border-radius:18px;box-sizing:border-box}
+.dl-root .textarea-placeholder,.dl-root .char-count {color:var(--text-muted)}
+.dl-root .generate-btn {margin-top:20px;font-size:16px;height:50px}

@@ -1,0 +1,22 @@
+.profile-page .user-card {margin-top:16px;padding:16px;border-radius:20px}
+.profile-page .avatar-fallback {background:linear-gradient(145deg,#27555b,#213453);color:#63f5cf}
+.profile-page .user-name {font-size:17px;overflow-wrap:anywhere}
+.profile-page .user-edit {background:#252f40;border:0;width:40px;height:40px}
+.profile-page .balance-card {
+  padding:16px 18px 20px; gap:14px;
+  border-radius:21px; border:1px solid #29415b; box-shadow:none;
+  background:url("theme:wave") right -25px bottom 10px/59% 70px no-repeat,var(--dl-hero);
+}
+.profile-page .balance-num {color:#65f4d8;font-size:27px}
+.profile-page .balance-expire {color:#d2dff4;text-shadow:0 1px 4px #0c1024}
+.profile-page .recharge-btn {background:#28414c;border:var(--dl-line);border-radius:11px;padding:10px 17px}
+.profile-page .recharge-btn-text {color:#72f7d8;font-size:13px}
+.profile-page .stat-row,.profile-page .menu-row {padding:14px 16px;border-color:#ffffff12}
+.profile-page .stat-label {font-size:15px;color:var(--text-primary)}
+.profile-page .stat-icon,.profile-page .menu-icon {
+  width:36px;height:36px;border-radius:12px;background:#193339;
+}
+.profile-page .menu-row:nth-child(2) .menu-icon {background:#242e43;color:#84b3ff}
+.profile-page .menu-row:nth-child(3) .menu-icon {background:#29253d;color:#b49cff}
+.profile-page .logout-btn {background:#241b25;border:1px solid #ff89971f;border-radius:15px;box-shadow:none}
+.profile-page .logout-text,.profile-page .logout-icon {color:#ff9baa}

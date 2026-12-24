@@ -1,0 +1,39 @@
+.voice-clone .voice-header + .form-section {
+  background:url("theme:orb") right 8px top 1px/100px auto no-repeat,var(--dl-hero);
+  border:1px solid #25394d;border-radius:20px;padding:16px;
+}
+.voice-clone .voice-header + .form-section:before {
+  content:"VOICE LAB"; display:block; color:#52f1d2;letter-spacing:2.5px;
+  font:600 12px/23px Arial,sans-serif; margin:22px 0 44px;
+}
+.voice-clone .voice-input {font-size:15px}
+.voice-clone .form-section + .form-section {margin-top:0}
+.voice-clone .form-tip {color:var(--text-secondary);font-size:13px;line-height:1.65}
+.voice-clone .voice-textarea {background:#111722;line-height:1.6}
+.voice-clone .upload-area {background:#112326;border:1px dashed #317869;border-radius:17px;padding:17px}
+.voice-clone .upload-icon {font-size:0;margin:0 auto 8px;width:100%;height:50px;
+  background:url("theme:wave") center/180px 50px no-repeat}
+.voice-clone .upload-area.uploaded {background:#12302e;border:1px solid #3ba892;box-shadow:none}
+.voice-clone .upload-filename,.voice-clone .voice-name {overflow-wrap:anywhere}
+.voice-clone .btn-upload {background:#19403f;border:none;border-radius:11px;min-height:26px;color:#79f7dc}
+.voice-clone .btn-clone {height:50px;padding:0}
+.voice-clone .voice-list-section {padding-bottom:calc(34px + env(safe-area-inset-bottom))}
+.voice-clone .list-title {display:block;margin:24px 0 14px}
+.voice-clone .voice-card {gap:8px;padding:14px 12px}
+.voice-clone .voice-main {margin-right:0}
+.voice-clone .voice-name {color:#f4f7ff}
+.voice-clone .btn-preview,.voice-clone .btn-delete {
+  min-height:42px;box-sizing:border-box;padding:8px 14px;border:none;border-radius:12px;margin:0;
+}
+.voice-clone .btn-preview {background:#163436}
+.voice-clone .btn-delete {background:#2b1e2a}
+.voice-clone .btn-delete-text {color:#ff99aa}
+@media(max-width:364px){
+  .voice-clone .btn-preview,.voice-clone .btn-delete {padding:7px 9px}
+}
+.voice-clone .upload-icon .tabler-icon {visibility:hidden}
+.voice-clone .upload-tip {display:block;margin-bottom:10px}
+.voice-clone .voice-name {display:block;margin-bottom:6px}
+.voice-clone .voice-card {flex-wrap:wrap;gap:8px}
+.voice-clone .voice-main {min-width:100%;overflow-wrap:anywhere}
+.voice-clone .upload-tip:after {content:" · 3 至 10 秒"}

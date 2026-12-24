@@ -1,0 +1,65 @@
+.live-detail-page .hero {background:none;padding:0 16px;border-radius:0}
+.live-detail-page .hero-nav {
+  padding:calc(var(--status-bar-height,env(safe-area-inset-top)) + 7px) 12px 7px;
+  height:auto; margin:0 -16px; background:#0c121def; border-bottom:var(--dl-line);
+}
+.live-detail-page .hero-back .back-arrow {font-size:0}
+.live-detail-page .hero-title {font-size:18px}
+.live-detail-page .anchor-card {
+  position:relative;overflow:hidden;min-height:106px;box-sizing:border-box;
+  margin-top:14px;border:1px solid #25394d;gap:12px;
+  background:url("theme:orb") right 4px center/106px auto no-repeat,var(--dl-hero);
+  border-radius:21px;padding:18px 104px 18px 16px;
+}
+.live-detail-page .anchor-avatar {width:42px;height:42px;border:var(--dl-line)}
+.live-detail-page .anchor-avatar-fallback {font-size:23px;background:#213643;color:#52f1d2}
+.live-detail-page .anchor-mid {gap:6px}
+.live-detail-page .anchor-phone {font-size:17px}
+.live-detail-page .anchor-tip {color:var(--text-secondary);font-size:12px}
+.live-detail-page .anchor-id-row {gap:8px;flex-wrap:wrap}
+.live-detail-page .anchor-id {color:#52f1d2;font-size:14px;overflow-wrap:anywhere}
+.live-detail-page .anchor-copy {padding:5px 9px;border-radius:8px;background:#4ef2d21c;font-size:12px}
+.live-detail-page .content {padding:14px 16px calc(104px + env(safe-area-inset-bottom))}
+.live-detail-page .form-card {padding:16px;margin-bottom:14px}
+.live-detail-page .form-label-row {margin-bottom:12px}
+.live-detail-page .form-label-text {font-size:15px}
+.live-detail-page .form-textarea {font-size:15px;line-height:1.65}
+.live-detail-page .form-textarea-lg {height:clamp(145px,23vh,224px)}
+.live-detail-page .form-hint,.live-detail-page .char-count,
+.live-detail-page .config-item-sub,.live-detail-page .slider-hint,
+.live-detail-page .qr-section-sub,.live-detail-page .ban-hint {color:var(--text-muted);line-height:1.6}
+.live-detail-page .config-item {padding:15px 0;border-color:#ffffff10;gap:12px}
+.live-detail-page .config-item-left,.live-detail-page .voice-item-name,
+.live-detail-page .voice-picker-text {min-width:0;overflow-wrap:anywhere}
+.live-detail-page .voice-picker {min-height:48px}
+.live-detail-page .voice-panel {border-radius:14px;border:var(--dl-line)}
+.live-detail-page .voice-item {min-height:50px;gap:8px}
+.live-detail-page .voice-item.active {background:#143335}
+.live-detail-page .voice-preview {background:#243044;border:none;padding:8px 12px;border-radius:10px}
+.live-detail-page .voice-preview.playing {background:#53283c}
+.live-detail-page .adv-header,.live-detail-page .adv-footer,
+.live-detail-page .qr-header,.live-detail-page .qr-footer {background:#171e2b;border-color:#ffffff12}
+.live-detail-page .adv-header-title,.live-detail-page .qr-title {font-size:17px}
+.live-detail-page .adv-dialog,.live-detail-page .qr-dialog {max-width:540px;overflow:hidden}
+.live-detail-page .adv-body,.live-detail-page .qr-body {min-height:0;box-sizing:border-box}
+.live-detail-page .basic-chip,.live-detail-page .freq-option {border-radius:11px;padding:11px 0;background:#0d1420}
+.live-detail-page .basic-chip.checked,.live-detail-page .freq-option.checked {background:#143335;border-color:#3bcdb6}
+.live-detail-page .rs-track {background:#2c394f}
+.live-detail-page .rs-selected {background:var(--dl-accent)}
+.live-detail-page .rs-handle {background:#55f2d1;border:3px solid #143538;box-shadow:0 0 0 4px #4ef2d21a}
+.live-detail-page .slider-val-text,.live-detail-page .slider-value {color:var(--green-primary);font-variant-numeric:tabular-nums}
+.live-detail-page .create-btn-fixed {
+  padding:12px 16px calc(12px + env(safe-area-inset-bottom));
+  display:flex;align-items:center;gap:12px;background:#0c111c;border-top:var(--dl-line);
+}
+.live-detail-page .create-btn {flex:1;min-width:0}
+.live-detail-page .create-btn-text {font-size:16px}
+.live-detail-page .force-stop-btn {margin:0;min-height:50px;padding:0 16px;background:#251925;border:1px solid #ff899726;border-radius:14px}
+@media(max-width:374px){
+  .live-detail-page .anchor-card {background-size:80px auto,auto,auto;padding-right:80px}
+  .live-detail-page .force-stop-btn {padding:0 10px}
+  .live-detail-page .create-btn-text {font-size:14px}
+  .live-detail-page .anchor-avatar {width:32px;height:32px}
+  .live-detail-page .anchor-phone {font-size:15px}
+  .live-detail-page .adv-dialog,.live-detail-page .qr-dialog {width:95%}
+}

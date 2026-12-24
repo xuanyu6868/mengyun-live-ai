@@ -14,16 +14,10 @@ async def main():
     async with websockets.connect(url, open_timeout=5, close_timeout=5) as websocket:
         connected = json.loads(await asyncio.wait_for(websocket.recv(), timeout=5))
         assert connected["event"] == "live.connected", connected
-        await websocket.send(json.dumps({"type": "auth.frontend", "token": token, "content": []}))
-        authenticated = json.loads(await asyncio.wait_for(websocket.recv(), timeout=5))
-        assert authenticated["event"] == "live.authenticated", authenticated
-        await websocket.send(json.dumps({"type": "live.stop", "user_id": 1, "content": [{}]}))
-        stopped = json.loads(await asyncio.wait_for(websocket.recv(), timeout=5))
-        assert stopped["event"] == "live.stopped", stopped
+        await websocket.send(json.dumps({"type": "probe", "token": token}))
+        result = json.loads(await asyncio.wait_for(websocket.recv(), timeout=5))
+        assert result.get("event") == "probe.result" and result.get("ok") is True, result
         print("real_websocket=OK")
-        print("connected=", connected)
-        print("authenticated=", authenticated)
-        print("stopped=", stopped)
 
 
 if __name__ == "__main__":

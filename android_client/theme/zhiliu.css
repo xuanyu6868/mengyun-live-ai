@@ -1,0 +1,16 @@
+.zhiliu-page .info-card {
+  background:url("theme:orb") right 6px center/94px auto no-repeat,var(--dl-hero);
+  padding-right:104px;min-height:110px;
+}
+.zhiliu-page .example-link,.zhiliu-page .ex-footer {border-radius:12px;background:#183437;border:0}
+.zhiliu-page .example-link {padding:8px 12px;flex-shrink:0}
+.zhiliu-page .example-link-text,.zhiliu-page .ex-footer-text {color:#58efd3}
+.zhiliu-page .upload-box {border:1px dashed #437178;background:#102329;border-radius:16px}
+.zhiliu-page .upload-tip {color:#b5d7db}
+.zhiliu-page .upload-plus:before,.zhiliu-page .upload-plus:after {background:#52f1d2}
+.zhiliu-page .grid {gap:10px}
+.zhiliu-page .grid-item,.zhiliu-page .single-preview {border-radius:15px;overflow:hidden}
+.zhiliu-page .cost-row {padding:13px 0}
+.zhiliu-page .cost-label {color:var(--text-muted)}
+.zhiliu-page .cost-value {color:#cfb7ff}
+.zhiliu-page .ex-header {border-bottom:var(--dl-line)}

@@ -1,0 +1,20 @@
+body {
+  background:radial-gradient(ellipse 110% 360px at 80% -130px,#17404a,transparent),#090c13;
+  color:#f4f7ff; padding:calc(env(safe-area-inset-top) + 32px) 18px calc(env(safe-area-inset-bottom) + 24px);
+}
+.title {background:none;color:#f4f7ff;-webkit-text-fill-color:currentColor;font-size:19px}
+.sub {color:#a4b4cb;text-align:center;line-height:1.65}
+.pick-zone {
+  width:100%;max-width:440px;box-sizing:border-box;
+  padding:22px 16px;margin-top:24px;background:linear-gradient(140deg,#171f32,#101721);
+  border:1px dashed #406878;border-radius:22px;
+}
+.pick-icon {font-size:0;width:100%;height:120px;background:url("theme:orb") center/contain no-repeat}
+.pick-tip {font-size:13px;color:#b1bfd4;line-height:1.6}
+.pick-btn,.cancel-btn {
+  width:100%;text-align:center;line-height:24px;padding:13px;
+  border:0;border-radius:15px;font-size:15px;font-weight:700;
+}
+.pick-btn {color:#031915;background:linear-gradient(110deg,#63f5cf,#30e0da)}
+.cancel-btn {color:#dfe9fa;background:#212b3d;max-width:440px}
+.status {color:#b5c2db}

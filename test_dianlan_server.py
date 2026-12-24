@@ -101,7 +101,8 @@ class DianlanServerTest(unittest.TestCase):
         self.assertEqual(body["data"]["token"], "test-local-token")
         self.assertEqual(body["data"]["realtime"]["websocket_url"], "ws://127.0.0.1:8766/ws")
         user = self.client.get("/api/login/user", headers=self.headers).json()
-        self.assertEqual(user["data"]["compute_minutes"], 999999)
+        self.assertTrue(user["data"]["local_mode"])
+        self.assertNotIn("compute_minutes", user["data"])
         self.assertEqual(self.client.get("/api/login/user").status_code, 401)
         bad = self.client.post(
             "/api/Login/in",
@@ -128,7 +129,7 @@ class DianlanServerTest(unittest.TestCase):
         ).json()
         self.assertEqual(deleted["code"], 1)
 
-    def test_upload_custom_voice_and_delete(self):
+    def test_truncated_recording_must_not_create_voice(self):
         uploaded = self.client.post(
             "/api/Update/upload",
             headers=self.headers,
@@ -144,18 +145,10 @@ class DianlanServerTest(unittest.TestCase):
                 "mp3url": uploaded["data"]["url"],
             },
         ).json()
-        self.assertEqual(created["code"], 1)
-        voice_id = created["data"]["id"]
-        self.assertGreaterEqual(voice_id, 100)
-        voices = self.client.post(
-            "/api/Business1/live_voice_clone_list", headers=self.headers, json={}
-        ).json()["data"]
-        self.assertEqual(len(voices), 5)
-        self.assertTrue(any(item["name"] == "客户克隆音色" for item in voices))
-        deleted = self.client.post(
-            "/api/Business1/delete_data", headers=self.headers, json={"id": voice_id}
-        ).json()
-        self.assertEqual(deleted["code"], 1)
+        self.assertEqual(created["code"], 422)
+        self.assertFalse(self.engine.custom_voices)
+        self.assertEqual(self.bridge.counter, 0)
+        self.assertEqual(self.client.get(urlsplit(uploaded["data"]["url"]).path).status_code, 404)
 
     def test_offline_script_fallback_and_comment_receipt(self):
         generated = self.client.post(

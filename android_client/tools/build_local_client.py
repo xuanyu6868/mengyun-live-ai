@@ -13,6 +13,12 @@ import zipfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
+if __package__:
+    from . import client_link, dianlan_theme
+else:
+    import client_link
+    import dianlan_theme
+
 BASE = Path(__file__).resolve().parent
 PROJECT_DIR = BASE.parent
 PACKAGES_DIR = PROJECT_DIR / "packages"
@@ -28,28 +34,40 @@ CREATE_BUTTON_FIXED = 'const E=e.ref(!0),N=e.ref(!1),x=e.ref("")'
 LOG_FUNCTION_ORIGINAL = 'function n(e,t,...n){uni.__log__?uni.__log__(e,t,...n):console[e].apply(console,[...n,t])}'
 LOG_FUNCTION_FIXED = 'function n(e,t,...n){try{if("undefined"!=typeof I&&I&&/douyin-client|danmu.ts|socket.ts/.test(t))try{uni.request({url:I+"/api/local/client-log",method:"POST",header:{"Content-Type":"application/json"},data:{level:e,location:t,args:n}})}catch{}uni.__log__?uni.__log__(e,t,...n):console[e].apply(console,[...n,t])}catch{}}'
 FLOAT_UI_REPLACEMENTS = (
+    ('setBackgroundColor(p.parseColor("#1a0f2e")),b.', 'setBackgroundColor(p.parseColor("#101620")),b.'),
+    ('setBackgroundColor(e.parseColor("#1a0f2e"))', 'setBackgroundColor(e.parseColor("#101620"))'),
+    ('setBackgroundColor(p.parseColor("#1a0f2e")),ct.', 'setBackgroundColor(p.parseColor("#101620")),ct.'),
+    ('setBackgroundColor(p.parseColor("#1a0f2e")),at.', 'setBackgroundColor(p.parseColor("#101620")),at.'),
+    ('E.setColor(p.parseColor("#a855f7"))', 'E.setColor(p.parseColor("#214059"))'),
+    ('x.setColor(p.parseColor("#ef4444"))', 'x.setColor(p.parseColor("#52f1d2"))'),
+    ('V.setBackgroundColor(p.parseColor("#ef4444"))', 'V.setBackgroundColor(p.parseColor("#52f1d2"))'),
+    ('setHintTextColor(p.parseColor("#4d4d4d"))', 'setHintTextColor(p.parseColor("#94a5be"))'),
+    ('setBackgroundColor(p.parseColor("#150d24"))', 'setBackgroundColor(p.parseColor("#090f19"))'),
+    ('setBackgroundColor(p.parseColor("#2a1a4a"))', 'setBackgroundColor(p.parseColor("#163938"))'),
+    ('setBackgroundColor(p.parseColor("#3a1a1a"))', 'setBackgroundColor(p.parseColor("#301e2b"))'),
+    ('de.setBackgroundColor(p.parseColor("#ef4444"))', 'de.setBackgroundColor(p.parseColor("#9d304e"))'),
     ('bt({width:400,height:340,x:20,y:100})', 'bt({width:620,height:470,x:40,y:100})'),
-    ('k("AI直播中",14,"#ffffff"', 'k("AI直播中",18,"#ffffff"'),
+    ('k("AI直播中",14,"#ffffff"', 'k("AI直播中",18,"#55efcf"'),
     ('k("0",14,"#ffffff"', 'k("0",17,"#ffffff"'),
-    ('i=k(e,11,"#888888"', 'i=k(e,14,"#aaaaaa"'),
-    ('k("直播间地址",11,"#888888")', 'k("直播间地址",14,"#aaaaaa")'),
+    ('i=k(e,11,"#888888"', 'i=k(e,14,"#b8c6db"'),
+    ('k("直播间地址",11,"#888888")', 'k("直播间地址",14,"#b8c6db")'),
     ('S(F,g(72),g(36))', 'S(F,g(150),g(44))'),
     ('Xe.setTextSize(12)', 'Xe.setTextSize(15)'),
-    ('k("粘贴",12,"#c084fc"', 'k("粘贴",15,"#c084fc"'),
-    ('k("清空",12,"#f87171"', 'k("清空",15,"#f87171"'),
+    ('k("粘贴",12,"#c084fc"', 'k("粘贴",15,"#55efcf"'),
+    ('k("清空",12,"#f87171"', 'k("清空",15,"#ff8997"'),
     ('S(U,w,g(36))', 'S(U,w,g(44))'),
     ('S(z,w,g(36),0', 'S(z,w,g(44),0'),
     ('S(Xe,0,g(36),1', 'S(Xe,0,g(44),1'),
     ('S(M,y,g(48))', 'S(M,y,g(56))'),
-    ('k("弹幕连接",11,"#888888")', 'k("弹幕连接",14,"#aaaaaa")'),
+    ('k("弹幕连接",11,"#888888")', 'k("弹幕连接",14,"#b8c6db")'),
     ('S(Ge,g(72),g(28))', 'S(Ge,g(150),g(36))'),
-    ('k("未连接",12,"#666666")', 'k("未连接",15,"#888888")'),
-    ('k("立即打断话术",11,"#888888")', 'k("立即打断话术",14,"#aaaaaa")'),
+    ('k("未连接",12,"#666666")', 'k("未连接",15,"#a5b5ce")'),
+    ('k("立即打断话术",11,"#888888")', 'k("立即打断话术",14,"#b8c6db")'),
     ('S(K,g(72),g(28))', 'S(K,g(150),g(36))'),
-    ('k("立即插播",12,"#666666")', 'k("立即插播",15,"#888888")'),
-    ('k("话术播放",11,"#888888")', 'k("话术播放",14,"#aaaaaa")'),
+    ('k("立即插播",12,"#666666")', 'k("立即插播",15,"#a5b5ce")'),
+    ('k("话术播放",11,"#888888")', 'k("话术播放",14,"#b8c6db")'),
     ('S(ne,g(72),g(28))', 'S(ne,g(150),g(36))'),
-    ('k("播放中",12,"#86efac")', 'k("播放中",15,"#86efac")'),
+    ('k("播放中",12,"#86efac")', 'k("播放中",15,"#55efcf")'),
     ('S(W,y,g(40))', 'S(W,y,g(48))'),
     ('S(Z,y,g(40))', 'S(Z,y,g(48))'),
     ('S(te,y,g(40))', 'S(te,y,g(48))'),
@@ -122,6 +140,7 @@ def build_unsigned_client(source: Path, unsigned: Path, server: str) -> dict[str
     submit = base + "/api/sv.liveTask/submitTaskRecord"
     counts = {"http": 0, "websocket": 0, "submit": 0, "create_button_fix": 0, "diagnostic_log": 0, "float_ui_fix": 0}
     with zipfile.ZipFile(source, "r") as src, zipfile.ZipFile(unsigned, "w", allowZip64=True) as dst:
+        dianlan_theme.check_inputs(src)
         for info in src.infolist():
             if signature_entry(info.filename):
                 continue
@@ -150,6 +169,7 @@ def build_unsigned_client(source: Path, unsigned: Path, server: str) -> dict[str
                     if occurrences != 1:
                         raise RuntimeError(f"悬浮窗补丁定位失败（{occurrences} 处）: {original}")
                     text = text.replace(original, replacement)
+                text = client_link.apply(dianlan_theme.theme_text(text))
                 text = text.replace(LOG_FUNCTION_ORIGINAL, LOG_FUNCTION_FIXED)
                 text = text.replace(CREATE_BUTTON_ORIGINAL, CREATE_BUTTON_FIXED)
                 text = text.replace(ORIGINAL_WS, websocket)
@@ -158,9 +178,12 @@ def build_unsigned_client(source: Path, unsigned: Path, server: str) -> dict[str
                 data = text.encode("utf-8")
                 if any(value in text for value in (ORIGINAL_HTTP, ORIGINAL_WS, ORIGINAL_SUBMIT)):
                     raise RuntimeError("原服务器地址未完全替换")
+            elif info.filename in dianlan_theme.TARGETS:
+                data = dianlan_theme.themed_asset(info.filename, data)
             dst.writestr(copy_info(info), data)
     if counts["http"] == 0:
         raise FileNotFoundError(f"APK 中缺少 {BUSINESS_JS}")
+    counts["theme"] = len(dianlan_theme.TARGETS)
     return counts
 
 
@@ -257,7 +280,8 @@ def main() -> None:
     if "Verified using v2 scheme (APK Signature Scheme v2): true" not in verify_text:
         raise RuntimeError("APK v2 签名验证失败")
     (BUILD_DIR / "apk_signature_verify.txt").write_text(verify_text, encoding="utf-8")
-    with zipfile.ZipFile(output) as final_zip:
+    with zipfile.ZipFile(source) as base_zip, zipfile.ZipFile(output) as final_zip:
+        dianlan_theme.verify_theme(base_zip, final_zip)
         final_js = final_zip.read(BUSINESS_JS).decode("utf-8")
         if args.server.rstrip("/") not in final_js:
             raise RuntimeError("最终 APK 中未找到新服务器地址")
@@ -265,6 +289,12 @@ def main() -> None:
             raise RuntimeError("最终 APK 中未找到创建直播任务按钮修复代码")
         if LOG_FUNCTION_FIXED not in final_js:
             raise RuntimeError("最终 APK 中未找到客户端诊断日志转发代码")
+        for marker in ("dlVoiceActions(", "dlDiagnostics(", "dlEnqueue(W,e)", "local/default-voice", "local/library"):
+            if marker not in final_js:
+                raise RuntimeError("最终 APK 缺少手机联动逻辑 " + marker)
+        for label in dianlan_theme.COPY.values():
+            if label not in final_js:
+                raise RuntimeError("最终 APK 缺少新版页面文案")
         for _, replacement in FLOAT_UI_REPLACEMENTS:
             if replacement not in final_js:
                 raise RuntimeError(f"最终 APK 中缺少悬浮窗放大补丁: {replacement}")
