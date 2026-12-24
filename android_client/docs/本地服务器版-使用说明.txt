@@ -22,11 +22,15 @@
 5. 电脑项目变更清单
    D:\mengyun-live-ai\android_client\docs\mengyun-live-ai变更清单.txt
 
+6. 客户端参考源码索引
+   D:\mengyun-live-ai\android_client\source\客户端参考源码说明.txt
+
 android_client 目录说明：
 - packages\  基础安装包和可安装的成品安装包。
 - tools\     客户端构建、签名和 WebSocket 验证工具。
 - build\     构建过程产生的中间文件与验证日志。
 - docs\      部署说明和变更清单。
+- source\    反编译整理的客户端参考源码；核心业务入口为 business\app-service.pretty.js。
 
 二、每次使用
 ------------
@@ -115,7 +119,7 @@ D:\mengyun-live-ai\dianlan_data\
 ------------
 
 已完成：
-- 桌面项目与新增服务共 32 项自动测试通过。
+- 桌面项目与新增服务当前共 42 项自动测试通过。
 - 客户端 ZIP 完整性、zipalign、v1/v2/v3 签名及 JavaScript 语法检查通过。
 - 电脑真实 HTTP 健康检查、登录和 WebSocket 鉴权/停播通过。
 - 已在目标 Android 手机上验证登录、创建任务、合成音频、悬浮窗和抖音弹幕连接。

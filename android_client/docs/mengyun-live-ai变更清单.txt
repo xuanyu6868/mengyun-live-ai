@@ -12,7 +12,7 @@ D:\mengyun-live-ai 修改文件与变更清单
 
 2. .gitignore
    - 忽略 dianlan_data/ 和 dianlan_server.log，避免客户数据进入版本库。
-   - 忽略 android_client/build/、android_client/packages/ 和本地签名库。
+   - 忽略 android_client/build/、android_client/packages/、android_client/source/ 和本地签名库。
    - 客户端构建工具源码与文档仍可正常纳入版本管理。
 
 3. README.md
@@ -78,6 +78,15 @@ D:\mengyun-live-ai 修改文件与变更清单
 5. tools\mengyun-dianlan.keystore
    - 本地升级签名库，已被 .gitignore 忽略，需自行备份。
 
+6. source\
+   - business\app-service.pretty.js：格式化后的核心业务代码。
+   - web\：原始业务 JS、页面样式和 uni-app Web 资源。
+   - java\：反编译得到的 Android Java 参考源码。
+   - resources\：AndroidManifest、res 和 assets 等资源。
+   - api_inventory.json：业务接口、地址、存储键及代码行号索引。
+   - 客户端参考源码说明.txt：目录用途和正式构建关系。
+   - 此目录用于阅读和后续开发参考，不是可直接编译的原厂 HBuilderX 工程。
+
 四、未改动的核心逻辑
 --------------------
 
@@ -105,7 +114,7 @@ D:\mengyun-live-ai 修改文件与变更清单
 六、验证结果
 ------------
 
-- 全部 32 项测试通过：原项目 27 项，新增协议测试 5 项。
+- 当前全部 42 项测试通过：原项目 27 项，本地服务及互动测试 15 项。
 - 真实 HTTP 健康检查和固定账号登录通过。
 - 真实 WebSocket 连接、鉴权和停播通过。
 - 已在目标 Android 手机验证登录、创建任务、音频生成、悬浮窗及弹幕连接。

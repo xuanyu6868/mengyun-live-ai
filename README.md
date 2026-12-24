@@ -67,7 +67,7 @@ Windows 在当前账户的 `%LOCALAPPDATA%\MengyunStudio` 保存 `settings.json`
 
 此模式保留点蓝 APK 的登录、直播任务、声音克隆、AI 写话术、抖音弹幕和手机音频播放流程，只把原云服务器替换为本电脑。它与上面的电脑直播工作台相互独立：服务器模式不会在电脑上调用 `QMediaPlayer` 播音，而是把合成音频 URL 交给 APK 播放。
 
-Android 客户端工程统一位于 `android_client/`：`packages/` 保存安装包，`tools/` 保存构建与验证工具，`build/` 保存中间文件，`docs/` 保存部署说明。双击 `android_client/tools/构建本地客户端.bat` 可按当前电脑地址重新生成客户端。
+Android 客户端工程统一位于 `android_client/`：`packages/` 保存安装包，`tools/` 保存构建与验证工具，`build/` 保存中间文件，`docs/` 保存部署说明，`source/` 保存反编译整理的参考源码。核心业务优先阅读 `source/business/app-service.pretty.js`，原始 Web 资源位于 `source/web/`，Java 与 Android 资源分别位于 `source/java/` 和 `source/resources/`。双击 `android_client/tools/构建本地客户端.bat` 可按当前电脑地址重新生成客户端。
 
 1. 先通过原桌面程序保存模型和 GPT-SoVITS 配置，再双击 **启动点蓝本地服务器.bat**。
 2. `dianlan_config.json` 设置监听端口、APK 固定账号、密码、Token 和 `public_base_url`。`public_base_url` 必须是手机能访问的电脑地址，默认端口为 `8766`。
@@ -114,3 +114,5 @@ python mengyun_rebuild.py --selftest
 抖音等平台对无人/AI 直播有严格管控, 商用开播的合规与封号风险自负。仅用于学习与技术交流。
 
 界面文件(UI/*.ui)来自原项目, 遵循 MIT License。
+
+> 注：`android_client/source/`（反编译整理的参考源码）体积较大且仅作内部研究，已单独放在私有仓库 [mengyun-dianlan-apk-source](https://github.com/xuanyu6868/mengyun-dianlan-apk-source)，不包含在本公开仓库中。
