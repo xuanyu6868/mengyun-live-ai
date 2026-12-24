@@ -61,6 +61,26 @@ Windows 在当前账户的 `%LOCALAPPDATA%\MengyunStudio` 保存 `settings.json`
 - 如果 GPT-SoVITS 服务需要 Bearer 认证，请在运行程序的系统账户下设置环境变量 `SOVITS_API_KEY`，然后重新启动程序。不需要认证时留空即可。
 - 合成音频保存在 `out/audio_cache`，停止应用后可按需清理。旧版 `docs` 目录仅供历史参考。
 
+## 点蓝 APK 本地服务器模式
+
+此模式保留点蓝 APK 的登录、直播任务、声音克隆、AI 写话术、抖音弹幕和手机音频播放流程，只把原云服务器替换为本电脑。它与上面的电脑直播工作台相互独立：服务器模式不会在电脑上调用 `QMediaPlayer` 播音，而是把合成音频 URL 交给 APK 播放。
+
+Android 客户端工程统一位于 `android_client/`：`packages/` 保存安装包，`tools/` 保存构建与验证工具，`build/` 保存中间文件，`docs/` 保存部署说明。双击 `android_client/tools/构建本地客户端.bat` 可按当前电脑地址重新生成客户端。
+
+1. 先通过原桌面程序保存模型和 GPT-SoVITS 配置，再双击 **启动点蓝本地服务器.bat**。
+2. `dianlan_config.json` 设置监听端口、APK 固定账号、密码、Token 和 `public_base_url`。`public_base_url` 必须是手机能访问的电脑地址，默认端口为 `8766`。
+3. 手机与电脑在同一局域网时，Windows 防火墙需要允许 Python 或 TCP 8766 入站。修改电脑 IP 后，要同步修改 `public_base_url` 并重新打包 APK 地址。
+4. 服务启动后，`/health` 返回运行状态，`/docs` 提供接口文档。APK 登录使用配置文件中的固定账号和密码，不开放注册，也不需要卡密。
+5. 发音人列表包含四种 Edge TTS 内置音色。APK 上传参考音频和对应原文后，会生成一个可直接用于 GPT-SoVITS 合成的自定义音色，不执行耗时的模型训练。
+6. 直播任务、上传文件、音色参考音频、合成音频和弹幕记录保存在 `dianlan_data/`。该目录包含客户数据，不要直接公开分享。
+7. 图生话术接口保留，但当前文字模型配置不会伪装成图片识别结果；需要此功能时应配置支持图片的模型。卡密和消耗明细按单客户模式处理。
+
+离线协议测试使用假音频，不访问模型或 TTS 服务：
+
+```bash
+python test_dianlan_server.py -v
+```
+
 ## 离线检查
 
 ```bash

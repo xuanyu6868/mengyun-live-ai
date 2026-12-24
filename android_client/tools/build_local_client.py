@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+"""Build the signed Android client with local deployment settings."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+from urllib.parse import urlsplit
+
+BASE = Path(__file__).resolve().parent
+PROJECT_DIR = BASE.parent
+PACKAGES_DIR = PROJECT_DIR / "packages"
+BUILD_DIR = PROJECT_DIR / "build"
+DEFAULT_INPUT = PACKAGES_DIR / "dianlan-base.apk"
+DEFAULT_OUTPUT = PACKAGES_DIR / "点蓝智能数字人-梦云本地服务器.apk"
+BUSINESS_JS = "assets/apps/__UNI__53D40B4/www/app-service.js"
+ORIGINAL_HTTP = "https://wurenzhibo.30k.cc"
+ORIGINAL_WS = "wss://wurenzhibo.30k.cc/ws"
+ORIGINAL_SUBMIT = "https://max.30k.cc/api/sv.liveTask/submitTaskRecord"
+CREATE_BUTTON_ORIGINAL = 'const E=e.ref(!1),N=e.ref(!1),x=e.ref("")'
+CREATE_BUTTON_FIXED = 'const E=e.ref(!0),N=e.ref(!1),x=e.ref("")'
+LOG_FUNCTION_ORIGINAL = 'function n(e,t,...n){uni.__log__?uni.__log__(e,t,...n):console[e].apply(console,[...n,t])}'
+LOG_FUNCTION_FIXED = 'function n(e,t,...n){try{if("undefined"!=typeof I&&I&&/douyin-client|danmu.ts|socket.ts/.test(t))try{uni.request({url:I+"/api/local/client-log",method:"POST",header:{"Content-Type":"application/json"},data:{level:e,location:t,args:n}})}catch{}uni.__log__?uni.__log__(e,t,...n):console[e].apply(console,[...n,t])}catch{}}'
+FLOAT_UI_REPLACEMENTS = (
+    ('bt({width:400,height:340,x:20,y:100})', 'bt({width:620,height:470,x:40,y:100})'),
+    ('k("AI直播中",14,"#ffffff"', 'k("AI直播中",18,"#ffffff"'),
+    ('k("0",14,"#ffffff"', 'k("0",17,"#ffffff"'),
+    ('i=k(e,11,"#888888"', 'i=k(e,14,"#aaaaaa"'),
+    ('k("直播间地址",11,"#888888")', 'k("直播间地址",14,"#aaaaaa")'),
+    ('S(F,g(72),g(36))', 'S(F,g(150),g(44))'),
+    ('Xe.setTextSize(12)', 'Xe.setTextSize(15)'),
+    ('k("粘贴",12,"#c084fc"', 'k("粘贴",15,"#c084fc"'),
+    ('k("清空",12,"#f87171"', 'k("清空",15,"#f87171"'),
+    ('S(U,w,g(36))', 'S(U,w,g(44))'),
+    ('S(z,w,g(36),0', 'S(z,w,g(44),0'),
+    ('S(Xe,0,g(36),1', 'S(Xe,0,g(44),1'),
+    ('S(M,y,g(48))', 'S(M,y,g(56))'),
+    ('k("弹幕连接",11,"#888888")', 'k("弹幕连接",14,"#aaaaaa")'),
+    ('S(Ge,g(72),g(28))', 'S(Ge,g(150),g(36))'),
+    ('k("未连接",12,"#666666")', 'k("未连接",15,"#888888")'),
+    ('k("立即打断话术",11,"#888888")', 'k("立即打断话术",14,"#aaaaaa")'),
+    ('S(K,g(72),g(28))', 'S(K,g(150),g(36))'),
+    ('k("立即插播",12,"#666666")', 'k("立即插播",15,"#888888")'),
+    ('k("话术播放",11,"#888888")', 'k("话术播放",14,"#aaaaaa")'),
+    ('S(ne,g(72),g(28))', 'S(ne,g(150),g(36))'),
+    ('k("播放中",12,"#86efac")', 'k("播放中",15,"#86efac")'),
+    ('S(W,y,g(40))', 'S(W,y,g(48))'),
+    ('S(Z,y,g(40))', 'S(Z,y,g(48))'),
+    ('S(te,y,g(40))', 'S(te,y,g(48))'),
+    ('S(T,y,g(44))', 'S(T,y,g(52))'),
+    ('S(t,0,g(48),1', 'S(t,0,g(68),1'),
+    ('S(L,y,g(64))', 'S(L,y,g(84))'),
+    ('k("关闭直播",13,"#ffffff"', 'k("关闭直播",16,"#ffffff"'),
+    ('S(de,y,g(44),0', 'S(de,y,g(52),0'),
+    ('const e=20,t=280,o=360,i=Math.max(e,vt/mt-t-e),r=Math.max(e,gt/mt-o-e)',
+     'const e=20,t=$e.w,o=$e.h,i=Math.max(e,vt/mt-t-e),r=Math.max(e,gt/mt-o-e)'),
+)
+DEFAULT_PASSWORD = "mengyun-local-signing-2026"
+
+
+def run(command: list[str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(command, check=True, text=True, encoding="utf-8", errors="replace", capture_output=True)
+
+
+def android_tool(name: str, explicit: str | None) -> Path:
+    if explicit:
+        path = Path(explicit)
+        if not path.is_file():
+            raise FileNotFoundError(path)
+        return path
+    roots = []
+    for variable in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
+        if os.environ.get(variable):
+            roots.append(Path(os.environ[variable]))
+    if os.environ.get("LOCALAPPDATA"):
+        roots.append(Path(os.environ["LOCALAPPDATA"]) / "Android" / "Sdk")
+    executable = name + (".bat" if name == "apksigner" and os.name == "nt" else ".exe" if os.name == "nt" else "")
+    candidates = []
+    for root in roots:
+        build_tools = root / "build-tools"
+        if build_tools.is_dir():
+            candidates.extend(build_tools.glob(f"*/{executable}"))
+    if not candidates:
+        found = shutil.which(name)
+        if found:
+            return Path(found)
+        raise FileNotFoundError(f"找不到 {name}，请通过参数显式指定")
+    return sorted(candidates, key=lambda path: path.parent.name)[-1]
+
+
+def signature_entry(name: str) -> bool:
+    upper = name.upper()
+    return upper == "META-INF/MANIFEST.MF" or (
+        upper.startswith("META-INF/") and upper.endswith((".SF", ".RSA", ".DSA", ".EC"))
+    )
+
+
+def copy_info(info: zipfile.ZipInfo) -> zipfile.ZipInfo:
+    result = zipfile.ZipInfo(info.filename, info.date_time)
+    result.compress_type = info.compress_type
+    result.comment = info.comment
+    result.extra = info.extra
+    result.internal_attr = info.internal_attr
+    result.external_attr = info.external_attr
+    result.create_system = info.create_system
+    return result
+
+
+def build_unsigned_client(source: Path, unsigned: Path, server: str) -> dict[str, int]:
+    parsed = urlsplit(server.rstrip("/"))
+    if parsed.scheme not in ("http", "https") or not parsed.netloc or parsed.path:
+        raise ValueError("服务器地址必须是 http(s)://IP或域名:端口，不能带路径")
+    base = server.rstrip("/")
+    ws_scheme = "wss" if parsed.scheme == "https" else "ws"
+    websocket = f"{ws_scheme}://{parsed.netloc}/ws"
+    submit = base + "/api/sv.liveTask/submitTaskRecord"
+    counts = {"http": 0, "websocket": 0, "submit": 0, "create_button_fix": 0, "diagnostic_log": 0, "float_ui_fix": 0}
+    with zipfile.ZipFile(source, "r") as src, zipfile.ZipFile(unsigned, "w", allowZip64=True) as dst:
+        for info in src.infolist():
+            if signature_entry(info.filename):
+                continue
+            data = src.read(info.filename)
+            if info.filename == BUSINESS_JS:
+                text = data.decode("utf-8")
+                counts = {
+                    "http": text.count(ORIGINAL_HTTP),
+                    "websocket": text.count(ORIGINAL_WS),
+                    "submit": text.count(ORIGINAL_SUBMIT),
+                    "create_button_fix": text.count(CREATE_BUTTON_ORIGINAL),
+                    "diagnostic_log": text.count(LOG_FUNCTION_ORIGINAL),
+                    "float_ui_fix": sum(text.count(original) for original, _ in FLOAT_UI_REPLACEMENTS),
+                }
+                if (
+                    counts["http"] < 2
+                    or counts["websocket"] != 1
+                    or counts["submit"] != 1
+                    or counts["create_button_fix"] != 1
+                    or counts["diagnostic_log"] != 1
+                    or counts["float_ui_fix"] != len(FLOAT_UI_REPLACEMENTS)
+                ):
+                    raise RuntimeError(f"业务 JS 地址数量与预期不符: {counts}；请使用原始点蓝 APK")
+                for original, replacement in FLOAT_UI_REPLACEMENTS:
+                    occurrences = text.count(original)
+                    if occurrences != 1:
+                        raise RuntimeError(f"悬浮窗补丁定位失败（{occurrences} 处）: {original}")
+                    text = text.replace(original, replacement)
+                text = text.replace(LOG_FUNCTION_ORIGINAL, LOG_FUNCTION_FIXED)
+                text = text.replace(CREATE_BUTTON_ORIGINAL, CREATE_BUTTON_FIXED)
+                text = text.replace(ORIGINAL_WS, websocket)
+                text = text.replace(ORIGINAL_SUBMIT, submit)
+                text = text.replace(ORIGINAL_HTTP, base)
+                data = text.encode("utf-8")
+                if any(value in text for value in (ORIGINAL_HTTP, ORIGINAL_WS, ORIGINAL_SUBMIT)):
+                    raise RuntimeError("原服务器地址未完全替换")
+            dst.writestr(copy_info(info), data)
+    if counts["http"] == 0:
+        raise FileNotFoundError(f"APK 中缺少 {BUSINESS_JS}")
+    return counts
+
+
+def ensure_keystore(path: Path, alias: str, password: str) -> None:
+    if path.exists():
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    keytool = shutil.which("keytool")
+    if not keytool:
+        raise FileNotFoundError("找不到 JDK keytool")
+    run(
+        [
+            keytool,
+            "-genkeypair",
+            "-noprompt",
+            "-keystore",
+            str(path),
+            "-alias",
+            alias,
+            "-keyalg",
+            "RSA",
+            "-keysize",
+            "2048",
+            "-validity",
+            "10000",
+            "-storepass",
+            password,
+            "-keypass",
+            password,
+            "-dname",
+            "CN=Mengyun Local, OU=AI Live, O=Mengyun, C=CN",
+        ]
+    )
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--input", type=Path, default=DEFAULT_INPUT)
+    parser.add_argument("--server", default="http://192.168.1.49:8766")
+    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument("--keystore", type=Path, default=BASE / "mengyun-dianlan.keystore")
+    parser.add_argument("--key-alias", default="mengyun")
+    parser.add_argument("--store-pass", default=os.environ.get("DIANLAN_SIGNING_PASSWORD", DEFAULT_PASSWORD))
+    parser.add_argument("--apksigner")
+    parser.add_argument("--zipalign")
+    args = parser.parse_args()
+
+    source = args.input.resolve()
+    output = args.output.resolve()
+    unsigned = BUILD_DIR / "dianlan-unsigned.apk"
+    aligned = BUILD_DIR / "dianlan-aligned.apk"
+    if not source.is_file():
+        raise FileNotFoundError(source)
+    if len(args.store_pass) < 6:
+        raise ValueError("签名密码至少 6 位")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    BUILD_DIR.mkdir(parents=True, exist_ok=True)
+    counts = build_unsigned_client(source, unsigned, args.server)
+    ensure_keystore(args.keystore.resolve(), args.key_alias, args.store_pass)
+    apksigner = android_tool("apksigner", args.apksigner)
+    zipalign = android_tool("zipalign", args.zipalign)
+
+    run([str(zipalign), "-f", "-p", "4", str(unsigned), str(aligned)])
+    if output.exists():
+        output.unlink()
+    sign = run(
+        [
+            str(apksigner),
+            "sign",
+            "--ks",
+            str(args.keystore.resolve()),
+            "--ks-key-alias",
+            args.key_alias,
+            "--ks-pass",
+            f"pass:{args.store_pass}",
+            "--key-pass",
+            f"pass:{args.store_pass}",
+            "--out",
+            str(output),
+            str(aligned),
+        ]
+    )
+    verify = run([str(apksigner), "verify", "--verbose", "--print-certs", str(output)])
+    run([str(zipalign), "-c", "-p", "4", str(output)])
+    verify_text = verify.stdout + verify.stderr
+    if "Verified using v2 scheme (APK Signature Scheme v2): true" not in verify_text:
+        raise RuntimeError("APK v2 签名验证失败")
+    (BUILD_DIR / "apk_signature_verify.txt").write_text(verify_text, encoding="utf-8")
+    with zipfile.ZipFile(output) as final_zip:
+        final_js = final_zip.read(BUSINESS_JS).decode("utf-8")
+        if args.server.rstrip("/") not in final_js:
+            raise RuntimeError("最终 APK 中未找到新服务器地址")
+        if CREATE_BUTTON_FIXED not in final_js:
+            raise RuntimeError("最终 APK 中未找到创建直播任务按钮修复代码")
+        if LOG_FUNCTION_FIXED not in final_js:
+            raise RuntimeError("最终 APK 中未找到客户端诊断日志转发代码")
+        for _, replacement in FLOAT_UI_REPLACEMENTS:
+            if replacement not in final_js:
+                raise RuntimeError(f"最终 APK 中缺少悬浮窗放大补丁: {replacement}")
+    digest = sha256(output)
+    summary = (
+        f"输出 APK: {output}\n"
+        f"服务器: {args.server.rstrip('/')}\n"
+        f"WebSocket: {'wss' if args.server.startswith('https:') else 'ws'}://{urlsplit(args.server).netloc}/ws\n"
+        f"替换计数: {counts}\n"
+        f"SHA-256: {digest}\n"
+        f"签名文件: {args.keystore.resolve()}\n"
+        "包名保持 uni.app.dianlan；安装前需卸载原签名版本。\n"
+    )
+    (BUILD_DIR / "build_result.txt").write_text(summary, encoding="utf-8")
+    print(summary, end="")
+    if sign.stdout.strip():
+        print(sign.stdout.strip())
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
+        print(f"打包失败: {exc}", file=sys.stderr)
+        if isinstance(exc, subprocess.CalledProcessError):
+            print(exc.stdout, file=sys.stderr)
+            print(exc.stderr, file=sys.stderr)
+        raise SystemExit(1)

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-抖音直播间真实弹幕采集器 (网页方案, 无需破解签名)
+抖音直播间弹幕采集器（网页方案）
 用法: python danmu_collector.py "https://live.douyin.com/xxxxxxxxxxx"
       python danmu_collector.py 519420090468
       也可填手机分享链接 (v.douyin.com/xxxx), 会自动跳转解析

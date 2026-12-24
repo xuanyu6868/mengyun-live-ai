@@ -1,0 +1,8 @@
+{
+  "host": "0.0.0.0",
+  "port": 8766,
+  "public_base_url": "",
+  "account": "13800000000",
+  "password": "change-me-123",
+  "token": "change-this-local-token"
+}

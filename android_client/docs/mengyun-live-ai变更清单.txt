@@ -1,0 +1,112 @@
+D:\mengyun-live-ai 修改文件与变更清单
+==================================
+日期：2026-12-24
+
+一、已有文件修改
+----------------
+
+1. requirements.txt
+   - 保留 PySide6、edge-tts、playwright。
+   - 新增 fastapi、uvicorn、websockets、python-multipart、httpx。
+   - 用于本地 HTTP/WebSocket 服务、文件上传和接口测试。
+
+2. .gitignore
+   - 忽略 dianlan_data/ 和 dianlan_server.log，避免客户数据进入版本库。
+   - 忽略 android_client/build/、android_client/packages/ 和本地签名库。
+   - 客户端构建工具源码与文档仍可正常纳入版本管理。
+
+3. README.md
+   - 新增 Android 客户端本地服务器模式的启动、配置、数据和测试说明。
+   - 明确音频由 Android 客户端播放，不调用电脑 QMediaPlayer。
+
+4. danmu_collector.py
+   - 仅调整文件顶部功能说明文字，采集逻辑未改动。
+
+二、新增源代码和配置
+--------------------
+
+1. dianlan_server.py
+   - 单客户固定账号登录，不开放注册，不包含真实会员、卡密和计费系统。
+   - 直播任务新增、编辑重启、列表、详情和删除。
+   - 四个 Edge TTS 内置音色及 GPT-SoVITS 自定义音色。
+   - 复用 model_service.py 生成 AI 话术和弹幕回复。
+   - 复用 mengyun_rebuild.py 的 default_config()/synthesize()，不改动原函数。
+   - 提供音频轮询、首条音频推送和五类互动消息。
+   - 接收客户端弹幕并记录，不记录 Cookie。
+   - 合成音频通过 /media 提供给客户端，电脑端不播放这些音频。
+   - 图生话术在未配置图片模型时明确返回未支持，不伪造识别结果。
+
+2. dianlan_config.json
+   - 监听：0.0.0.0:8766。
+   - 客户端地址：http://192.168.1.49:8766。
+   - WebSocket：ws://192.168.1.49:8766/ws。
+   - 固定账号：13800000000。
+   - 固定密码：mengyun123。
+   - 本地 Token：mengyun-dianlan-local-token。
+
+3. test_dianlan_server.py
+   - 使用临时目录和模拟音频，不访问模型、TTS 或抖音，不出声。
+   - 覆盖登录、用户资料、任务 CRUD、上传、音色、音频 URL、AI 话术、弹幕记录、WebSocket 鉴权、首条话术、欢迎语和停播。
+
+4. 启动点蓝本地服务器.bat
+   - 独立启动入口，自动选择 .venv，缺少依赖时安装 requirements.txt。
+   - 编码为 GBK、换行为 CRLF，兼容 Windows cmd。
+
+三、Android 客户端工程
+----------------------
+
+统一目录：D:\mengyun-live-ai\android_client
+
+1. packages\
+   - dianlan-base.apk：客户端构建输入文件。
+   - 点蓝智能数字人-梦云本地服务器.apk：可安装的本地服务器版。
+   - 安装包已配置电脑 HTTP/WebSocket 地址，显示创建直播入口，并放大系统悬浮窗。
+
+2. tools\build_local_client.py
+   - 根据本机地址生成签名客户端。
+   - 默认从 packages\dianlan-base.apk 读取输入。
+   - 默认输出到 packages\点蓝智能数字人-梦云本地服务器.apk。
+   - 中间文件和验证结果写入 build\。
+   - 包含悬浮窗尺寸、字体、输入区域和四角切换布局配置。
+
+3. tools\构建本地客户端.bat
+   - Windows 一键构建入口，可通过第一个参数传入新的服务器地址。
+
+4. tools\smoke_test_websocket.py
+   - 验证真实服务的连接、鉴权和停播流程。
+
+5. tools\mengyun-dianlan.keystore
+   - 本地升级签名库，已被 .gitignore 忽略，需自行备份。
+
+四、未改动的核心逻辑
+--------------------
+
+以下文件的现有业务逻辑未改动：
+- mengyun_rebuild.py
+- model_service.py
+- preferences.py
+- studio.py
+- studio_widgets.py
+- danmu_collector.py（仅修改说明文字）
+- 启动修复版.bat
+- 原有测试文件
+
+原桌面工作台仍按原方式启动和使用。新增服务器是独立进程，不需要打开桌面窗口。
+
+五、运行环境和数据
+------------------
+
+- .venv\：项目虚拟环境，已忽略。
+- dianlan_data\：客户任务、上传、音色、音频和弹幕记录，已忽略。
+- dianlan_server.log：运行日志，已忽略。
+- android_client\build\：客户端中间文件和验证日志，已忽略。
+- android_client\packages\：本地安装包，已忽略。
+
+六、验证结果
+------------
+
+- 全部 32 项测试通过：原项目 27 项，新增协议测试 5 项。
+- 真实 HTTP 健康检查和固定账号登录通过。
+- 真实 WebSocket 连接、鉴权和停播通过。
+- 已在目标 Android 手机验证登录、创建任务、音频生成、悬浮窗及弹幕连接。
+- 客户端 ZIP、zipalign、v1/v2/v3 签名和 JavaScript 语法检查通过。

@@ -1,0 +1,136 @@
+梦云 AI 直播：Android 客户端与电脑本地服务器
+========================================
+
+一、项目位置
+------------
+
+主项目：D:\mengyun-live-ai
+
+1. 电脑桌面工作台
+   D:\mengyun-live-ai\启动修复版.bat
+
+2. Android 客户端本地服务器
+   D:\mengyun-live-ai\启动点蓝本地服务器.bat
+
+3. Android 客户端安装包
+   D:\mengyun-live-ai\android_client\packages\点蓝智能数字人-梦云本地服务器.apk
+   SHA-256：b3348104cf91c13c1a61b0f8f9c7df3dc307d106a5e73dc62ca696d9fbf3a1d3
+
+4. Android 客户端构建工具
+   D:\mengyun-live-ai\android_client\tools\构建本地客户端.bat
+
+5. 电脑项目变更清单
+   D:\mengyun-live-ai\android_client\docs\mengyun-live-ai变更清单.txt
+
+android_client 目录说明：
+- packages\  基础安装包和可安装的成品安装包。
+- tools\     客户端构建、签名和 WebSocket 验证工具。
+- build\     构建过程产生的中间文件与验证日志。
+- docs\      部署说明和变更清单。
+
+二、每次使用
+------------
+
+1. 电脑双击：
+   D:\mengyun-live-ai\启动点蓝本地服务器.bat
+
+2. 确认启动窗口显示：
+   APK HTTP: http://192.168.1.49:8766
+   APK WebSocket: ws://192.168.1.49:8766/ws
+
+3. 手机和电脑连接同一个可以互相访问的局域网。
+   Windows 防火墙若提示，请允许 Python 在专用网络通信，或允许 TCP 8766 入站。
+   可在电脑浏览器打开 http://127.0.0.1:8766/health 检查服务。
+
+4. 第一次安装本地服务器版时，先卸载手机上的原签名版本。
+   本地版包名为 uni.app.dianlan，但签名不同，不能直接覆盖其他签名版本。
+   卸载会清除该 App 的本地登录状态，请提前保留需要的信息。
+   此后使用同一本地签名的新版本可以直接覆盖安装。
+
+5. 安装：
+   D:\mengyun-live-ai\android_client\packages\点蓝智能数字人-梦云本地服务器.apk
+
+6. 登录账号：
+   账号：13800000000
+   密码：mengyun123
+
+7. 登录后可以：
+   - 使用四个内置音色，或上传参考音频和对应原文创建自定义音色。
+   - 创建直播间，选择发音人，填写话术和互动配置。
+   - 开播后由电脑生成音频，Android 客户端接收并播放。
+   - 由 Android 客户端连接抖音采集弹幕，再交给电脑处理。
+   - 使用放大后的系统悬浮窗控制弹幕、插播、暂停和关播。
+
+三、模型和 GPT-SoVITS 配置
+--------------------------
+
+本地服务器复用梦云桌面程序保存的模型配置。
+
+- 双击 D:\mengyun-live-ai\启动修复版.bat，打开“模型设置”和“克隆音色设置”，保存后关闭窗口即可。
+- AI 写话术和 AI 弹幕回复使用该模型配置；未配置 API Key 时使用本地文字兜底。
+- 普通音色使用 Edge TTS，需要联网。
+- 自定义音色使用 GPT-SoVITS，参考音频和原文来自客户端上传内容。
+- 本地服务器模式不会在电脑上播音，声音由 Android 客户端播放。
+- 为避免资源竞争，不要让桌面工作台和客户端同时进行大规模语音合成。
+
+四、运行数据
+------------
+
+D:\mengyun-live-ai\dianlan_data\
+  state.json          直播任务和自定义音色配置
+  uploads\            客户端上传的音频和图片
+  voice_refs\         GPT-SoVITS 参考音频
+  media\              提供给客户端的合成音频
+  comments.jsonl      客户端上报的弹幕记录
+  client_logs.jsonl   客户端连接诊断记录，可能包含会话标识
+
+该目录包含客户数据，备份或分享前请检查。不要在服务器正在写入时删除对应文件。
+
+五、电脑 IP 变化后
+------------------
+
+客户端地址在构建时写入，电脑 IP 改变后需要同步修改两处：
+
+1. 修改 D:\mengyun-live-ai\dianlan_config.json：
+   "public_base_url": "http://新电脑IP:8766"
+
+2. 重新生成客户端：
+   双击 D:\mengyun-live-ai\android_client\tools\构建本地客户端.bat
+   或在终端执行：
+   python D:\mengyun-live-ai\android_client\tools\build_local_client.py --server http://新电脑IP:8766
+
+生成结果保存在 android_client\packages。使用同一本地签名的新版本可以覆盖安装。
+
+六、签名文件
+------------
+
+签名库：D:\mengyun-live-ai\android_client\tools\mengyun-dianlan.keystore
+别名：mengyun
+密码：mengyun-local-signing-2026
+证书 SHA-256：3bba31ad525db81e74b8220b306e8e0496e874ec31b6e9b0df1f40796248eb94
+
+请备份签名库和密码。丢失后无法以同一签名覆盖升级已经安装的本地版。
+
+七、验证状态
+------------
+
+已完成：
+- 桌面项目与新增服务共 32 项自动测试通过。
+- 客户端 ZIP 完整性、zipalign、v1/v2/v3 签名及 JavaScript 语法检查通过。
+- 电脑真实 HTTP 健康检查、登录和 WebSocket 鉴权/停播通过。
+- 已在目标 Android 手机上验证登录、创建任务、合成音频、悬浮窗和抖音弹幕连接。
+- 系统悬浮窗已调整为 1240×940，标签、统计、输入区和按钮完整显示。
+
+长期使用仍需关注：
+- 抖音页面和 WebSocket 协议变化。
+- Edge TTS/GPT-SoVITS 的实际生成速度。
+- 客户手机的后台保活和音频输出路由。
+
+八、故障排查
+------------
+
+- 登录提示网络错误：检查服务器是否启动、手机与电脑是否同网、防火墙和 IP 是否一致。
+- 登录成功但无法开播：查看 D:\mengyun-live-ai\dianlan_server.log 和 dianlan_data\state.json。
+- 一直没有音频：检查模型、Edge TTS 网络或 GPT-SoVITS；客户端诊断日志和电脑启动窗口会显示合成错误。
+- 弹幕不上报：先检查客户端的抖音连接状态，再检查 dianlan_data\comments.jsonl 是否新增记录。
+- 修改 IP 后旧客户端仍连接旧地址：必须重新构建并安装新客户端，仅重启服务器不会修改客户端内置地址。

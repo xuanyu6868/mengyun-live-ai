@@ -8,3 +8,10 @@ __pycache__/
 danmu_profile/
 media/
 直播间链接.txt
+dianlan_data/
+dianlan_server.log
+android_client/build/
+android_client/packages/
+android_client/tools/*.keystore
+
+dianlan_config.json
