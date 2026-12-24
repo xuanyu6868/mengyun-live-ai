@@ -130,6 +130,7 @@ function dlEnqueue(queue,item) {
 let dlUntil=0,dlPending=null;
 function dlResetGap() {
   dlSession++;
+  dlReplyRequest=null;
   dlUntil=0;
   clearTimeout(dlPending);
   dlPending=null;
@@ -182,3 +183,68 @@ function dlSettings(v,gap,pitch,tone,cohost) {
   ]);
 }
 
+
+// Transfer drafts in memory only. A new room still requires an explicit start.
+let dlDraft=null, dlRunId=null;
+function dlUseScript(text,notes=""){
+  const script=String(text||"").trim();
+  if(!script)return;
+  if(script.length>5000)return dlMessage("话术过长","请精简到 5000 字以内，或分段复制到直播间。");
+  const draft={script,notes:String(notes||"").trim()};
+  dlDraft=draft;
+  uni.navigateTo({url:"/pages/live-detail/live-detail?mode=draft",fail:()=>{
+    if(dlDraft===draft)dlDraft=null;
+    dlMessage("打开直播间失败","请返回首页后重试。");
+  }});
+}
+function dlApplyDraft(options,script,notes){
+  if(options?.mode!=="draft"||!dlDraft)return;
+  script.value=dlDraft.script;
+  notes.value=dlDraft.notes;
+  dlDraft=null;
+}
+function dlEndRoom(task_id,session_id){
+  return B("/api/project/stop",{raw:true,method:"POST",timeout:8000,
+    headers:{"Content-Type":"application/json"},data:{task_id,session_id}}).then(result=>{
+    if(result.code!==1)throw Error(result.msg||"未收到关播确认");
+  });
+}
+function dlSimulate(live){
+  const id=dlRunId;
+  uni.showModal({title:"测试评论",editable:true,placeholderText:"输入问题，将按本场配置生成并播放回复",
+    success:async({confirm,content})=>{
+      const text=String(content||"").trim();
+      if(!confirm||!text||id!==dlRunId||!live.taskId)return;
+      if(live.userPaused)return uni.showToast({title:"请先继续播报",icon:"none"});
+      try{
+        const result=await dlPost("sv.liveTask/submitTaskRecord",{task_id:live.taskId,session_id:id,
+          nickname:"测试观众",comment_type:"comment",comment_content:text});
+        if(id!==dlRunId)return;
+        if(result.reply_queued)live.danmuCount++;
+        const tips={disabled:"本场未开启评论回复",duplicate:"重复评论已合并",full:"评论队列已满",ignored:"该昵称已被忽略"};
+        uni.showToast({title:result.reply_queued?"评论已加入回复队列":tips[result.reply_status]||"本场未接收评论",icon:"none"});
+      }catch(err){dlMessage("发送失败",err.message)}
+    }});
+}
+function dlLater(callback,delay){
+  const session=dlSession;
+  setTimeout(()=>{if(session===dlSession)callback()},delay);
+}
+
+// When a full main clip is buffered and WS is down, fetch replies only.
+// The server pops each reply once and never consumes the next narration here.
+let dlReplyRequest=null;
+async function dlCheckReplies(task_id,dispatch){
+  if(!dlRunId||dlReplyRequest||ee().status==="authenticated")return;
+  const id=dlRunId, version=dlSession;
+  const ticket=dlReplyRequest={};
+  try{
+    const result=await B("/api/Business2/index",{raw:true,method:"POST",timeout:5000,
+      headers:{"Content-Type":"application/json"},data:{task_id,session_id:id,reply_only:true}});
+    if(dlRunId!==id||version!==dlSession)return;
+    if(result.code===409)dispatch({event:"live.stopped",session_id:id});
+    else if(result.data?.kind==="huifu")dispatch({type:"huifu_result",content:[result.data]});
+  }catch(_){
+    // Keep the current audio playing during a temporary network failure.
+  }finally{if(dlReplyRequest===ticket)dlReplyRequest=null}
+}

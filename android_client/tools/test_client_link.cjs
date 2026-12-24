@@ -43,7 +43,127 @@ function nodes(tree){
   if(!tree || typeof tree!=="object")return [];
   return [tree,...nodes(tree.child)];
 }
+// Exercise the actual patched live store with deterministic audio and timers.
+async function realStore(){
+  const a=src.indexOf('const Vt=C("live",'), b=src.indexOf(',It=c(e.defineComponent({__name:"FloatingLive"',a);
+  assert.ok(a>0 && b>a);
+  const jobs=new Map(), requests=[],tracks=[];
+  let receive,open,close,stops=0,seq=0,plays=0,breaks=0;
+  function timer(fn,delay){const id=++seq;jobs.set(id,{fn,delay});return id}
+  function flush(delay){
+    for(const [id,job] of [...jobs])if(job.delay===delay){jobs.delete(id);job.fn()}
+  }
+  const track=()=>{
+    const handlers={};
+    const result={handlers,play(){plays++},pause(){breaks++},stop:noop,destroy:noop,seek:noop};
+    for(const key of ['Canplay','Play','Ended','Error','TimeUpdate'])result['on'+key]=cb=>handlers[key]=cb;
+    tracks.push(result);return result;
+  };
+  const background=track();
+  const socket={onMessage:cb=>{receive=cb;return ()=>{receive=null}},stop:()=>stops++};
+  const bridge={stop:noop,start:()=>open(),onOpen:cb=>{open=cb;return ()=>open=null},onClose:cb=>{close=cb;return ()=>close=null}};
+  const test=vm.createContext({...ctx,e:{...vue,watch:noop},C:(name,setup)=>setup(),Tt:'position',V:{clearBillingBan:noop},ee:()=>socket,Ae:()=>bridge,
+    setTimeout:timer,setInterval:timer,clearInterval:id=>jobs.delete(id),clearTimeout:id=>jobs.delete(id),
+    uni:{...ctx.uni,setKeepScreenOn:noop,getBackgroundAudioManager:()=>background,createInnerAudioContext:track},
+    B:async(path,opts)=>{requests.push([path,opts.data]);return {code:1}},
+    R:async()=>({code:1,data:{kind:'huifu',segment_text:'断线回复',mp3:'http://local/reply'}})});
+  vm.runInContext(src.slice(start,end),test);
+  const live=vm.runInContext(src.slice(a,b)+';Vt',test);
+  vm.runInContext('dlRunId="first"',test);
+  live.setTaskId(22);await live.startLive();
+  assert.equal(live.deckIsRunning(),true);
+  const push=(type,text)=>receive({type,content:[{mp3:'http://local/'+text,segment_text:text}]});
+  push('follow_up_script_result','先讲解');
+  assert.equal(live.deckSnapshot().current.text,'先讲解');
+  assert.ok(live.startTime.value);
+  live.setInterruptImmediately(true);
+  push('huifu_result','优先插播');
+  assert.ok(breaks);
+  live.pausePlayback();flush(100);
+  const before=plays;
+  live.resumeAudio();
+  assert.equal(plays,before);
+  push('huifu_result','暂停期间');
+  live.resumePlayback();assert.ok(plays);
+  assert.equal(live.deckSnapshot().items.length,0);
+  assert.equal(tracks.length,1);
+  push('huifu_result','回复一');flush(100);
+  assert.equal(live.deckSnapshot().current.text,'回复一');
+  push('huifu_result','回复二');
+  assert.equal(live.deckSnapshot().items[0].text,'回复二');
+  tracks.at(-1).handlers.Ended();
+  assert.equal(live.deckSnapshot().current.text,'回复二');
+  tracks.at(-1).handlers.Ended();
+  assert.equal(live.deckSnapshot().current.text,'先讲解');
+  live.setBaoshiFreq(0);await live.toggleDanmu(true);
+  assert.ok(open&&close);
+  live.setBaoshiFreq(60);await live.toggleDanmu(false);await live.toggleDanmu(true);
+  await live.toggleDanmu(false);assert.ok(!open&&!close);
+  await live.stopLive(true);
+  assert.equal(stops,1);assert.equal(live.deckSnapshot(),null);
+  assert.equal(requests[0][0],'/api/project/stop');
+  assert.equal(requests[0][1].session_id,'first');
+  assert.equal(requests[0][1].task_id,22);
+  vm.runInContext('dlRunId="second"',test);
+  live.setTaskId(22);await live.startLive();flush(3000);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(live.deckSnapshot().current.kind,'huifu');
+  assert.equal(live.aiReplyCount.value,1);
+  receive({event:'live.stopped',session_id:'first'});assert.ok(live.deckIsRunning());
+  await receive({event:'live.stopped',session_id:'second'});
+  assert.equal(live.deckIsRunning(),false);
+  assert.equal(requests.length,1);
+}
+
+async function draftAndComments(){
+  const old=ctx.B;
+  ctx.B=async(path,opts)=>{
+    requests.push({path,...opts});
+    return {code:1,data:path.includes("huashu")?{text:"双人套餐，欢迎来店。",used_model:true}:{reply_queued:true}};
+  };
+  const writer=component("script"), view=()=>nodes(writer({},[]));
+  view().find(t=>t.tag==="textarea").props["onUpdate:modelValue"]("双人套餐");
+  await view().find(t=>t.props?.class==="generate-btn").props.onClick();
+  assert.equal(requests.pop().path,"/api/Business3/create_huashu");
+  view().find(t=>t.props?.class==="dl-button").props.onClick();
+  const imageText="图文套餐。".repeat(65);
+  for(const image of [false,true]){
+    if(image){
+      const result=component("zhiliu-result");
+      hooks.load({text:encodeURIComponent(imageText)});
+      nodes(result({},[])).find(t=>t.props?.class==="dl-button").props.onClick();
+    }
+    assert.equal(routes.pop(),"/pages/live-detail/live-detail?mode=draft");
+    const form=component("live-detail"),fields=()=>nodes(form({},[]));
+    await hooks.load({mode:"draft"});hooks.mounted();
+    await new Promise(resolve=>setImmediate(resolve));
+    fields().find(t=>t.props?.class==="form-input").props["onUpdate:modelValue"]("新场次");
+    await fields().find(t=>t.props?.class==="create-btn").props.onClick();
+    const room=requests.pop();
+    assert.equal(room.path,"/api/project/add");
+    assert.equal(room.data.huashu_youhua,image?imageText:"双人套餐，欢迎来店。");
+    assert.equal(room.data.zhulitext,image?"":"双人套餐");
+    assert.equal(room.data.live_voice_clone_id,3);
+    assert.equal(routes.pop(),"/pages/console/console");
+  }
+  const modal=ctx.uni.showModal;
+  let send;
+  ctx.uni.showModal=opts=>send=opts.success;
+  const state={taskId:21,danmuCount:0};
+  ctx.dlSimulate(state);
+  await send({confirm:true,content:"  多少钱？  "});
+  const sent=requests.pop();
+  assert.equal(sent.path,"/api/sv.liveTask/submitTaskRecord");
+  assert.equal(sent.data.comment_content,"多少钱？");
+  assert.equal(state.danmuCount,1);
+  ctx.uni.showModal=modal;
+  ctx.B=old;
+  messages.length=0;
+}
+
 async function main(){
+  await realStore();
+  await draftAndComments();
   const queue=[];
   for(const [kind,id] of [["huanying",0],["huifu",1],["baoshi",2],["huifu",3],["huifu",4],["huanying",5]]) {
     ctx.dlEnqueue(queue,{kind,id});

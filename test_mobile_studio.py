@@ -28,3 +28,114 @@ class MobileStudioTest(unittest.TestCase):
                 self.assertNotIn(settings.password, response.text)
                 self.assertEqual(client.post("/api/project/lists").status_code, 401)
                 self.assertIsNone(engine.active_task_id)
+
+
+class BrowserFlowTest(unittest.TestCase):
+    def test_live_room_with_websocket_and_http_fallback(self):
+        """Use an actual HTTP server, synthetic media events, and a disposable room."""
+        import os
+        import shutil
+        import socket
+        import threading
+        import time
+        import uvicorn
+        from playwright.sync_api import sync_playwright
+
+        executable = os.environ.get("CHROMIUM_EXECUTABLE") or shutil.which("google-chrome") or shutil.which("msedge")
+        if not executable and Path("/usr/lib/chromium/chromium").is_file():
+            executable = shutil.which("chromium")
+        if not executable:
+            self.skipTest("未安装系统 Chromium 或 Edge")
+        with tempfile.TemporaryDirectory() as d, socket.socket() as sock, sync_playwright() as pw:
+            sock.bind(("127.0.0.1", 0))
+            origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
+            root = Path(d)
+            settings = Settings(token="browser-flow-test", password="测试账号密码", public_base_url=origin).resolved()
+            engine = LocalLiveEngine(settings, bridge=FakeBridge(root), data_dir=root / "data")
+            engine.qa_path = root / "answers.json"
+            engine.qa_path.write_text('{"价格":["双人套餐三十九元。"],"预约":["周末需要预约。"]}', encoding="utf-8")
+            app, _ = create_app(settings, engine)
+            server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
+            thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+            thread.start()
+            try:
+                deadline = time.monotonic() + 5
+                while not server.started and time.monotonic() < deadline:
+                    time.sleep(.02)
+                self.assertTrue(server.started)
+                browser = pw.chromium.launch(executable_path=executable)
+                page = browser.new_page(viewport={"width": 390, "height": 844})
+                page.set_default_timeout(6000)
+                errors = []
+                page.on("pageerror", lambda exc: errors.append(str(exc)))
+                page.add_init_script("""window.Audio=class {
+                    constructor(src){this.src=src}
+                    play(){return Promise.resolve()}
+                    pause(){}
+                }""")
+
+                def wait_for(condition):
+                    deadline = time.monotonic() + 8
+                    while time.monotonic() < deadline:
+                        if page.evaluate(f"Boolean({condition})"):
+                            return
+                        page.wait_for_timeout(50)
+                    self.fail(f"未达到 {condition}，页面异常 {errors}")
+
+                def click(key):
+                    page.locator(f'[data-act="{key}"]:visible').first.click()
+
+                def fill(key, value):
+                    page.locator(f'[data-bind="{key}"]:visible').fill(value)
+
+                page.goto(origin + "/studio")
+                fill("_account", settings.account)
+                fill("_pass", settings.password)
+                click("signin")
+                fill("title", "联调直播间")
+                click("go:scripts")
+                click("go:write")
+                fill("product", "双人套餐")
+                click("generate")
+                click("useDraft")
+                click("stash")
+                click("confirm")
+                click("start")
+                click("startNow")
+                wait_for("online && media && now.length>0")
+                first = engine.session_id
+                self.assertTrue(first)
+                click("pause")
+                wait_for("paused")
+                click("pause")
+                for i, (question, answer) in enumerate([("价格多少", "双人套餐三十九元"), ("需要预约吗", "周末需要预约")]):
+                    if i:
+                        page.evaluate("socket.close()")
+                        wait_for("!online")
+                        page.evaluate("media.onended()")
+                    click("comment")
+                    fill("_question", question)
+                    click("send")
+                    page.get_by_text(answer, exact=False).first.wait_for()
+                    wait_for("waiting.some(x=>x.priority)||playState==='互动播报'")
+                click("reconnect")
+                wait_for("online")
+                page.evaluate("socket.close()")
+                wait_for("!online")
+                click("end")
+                click("stop")
+                wait_for("!isActive")
+                self.assertIsNone(engine.active_task_id)
+                click("quick:0")
+                click("startNow")
+                wait_for("online && media")
+                self.assertNotEqual(engine.session_id, first)
+                click("end")
+                click("stop")
+                wait_for("!isActive")
+                self.assertIsNone(engine.active_task_id)
+                self.assertEqual(errors, [])
+                browser.close()
+            finally:
+                server.should_exit = True
+                thread.join(timeout=5)

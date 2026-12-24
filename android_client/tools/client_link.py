@@ -60,14 +60,13 @@ def apply(script):
         'he?F||q?(n("log","at stores/live.ts:990"',
         'he?F||q||we||Date.now()<dlUntil?(n("log","at stores/live.ts:990"',
     )
-    once("if(D=0,he=!0,pe=null", "if(dlResetGap(),D=0,he=!0,pe=null")
-    once("zt(),he=!1,pe=null", "zt(),dlResetGap(),he=!1,pe=null")
+    once("if(D=0,he=!0,pe=null", "if(++ae,dlAudio.reset(),dlResetGap(),D=0,he=!0,pe=null")
+    once("zt(),he=!1,pe=null", "zt(),++ae,++dlClip,dlAudio.reset(),dlResetGap(),he=!1,pe=null")
     once(
         'try{Et(!1)}catch{}}else n("log","at stores/live.ts:189"',
         'try{Et(!1)}catch{}if(!F&&!q&&!we)vt()}else n("log","at stores/live.ts:189"',
     )
 
-    once("M&&q&&(Ct(),q=!1);const e=W.length;", "M&&q&&(Ct(),q=!1);if(we)$e();const e=W.length;")
     once("45 秒超时自动转 HTTP 兜底", "3 秒超时自动转 HTTP 兜底")
     once("45 秒未收到第一条话术 WS 推送", "3 秒未收到第一条话术 WS 推送")
     once("ie||Ve())}),45e3)", "ie||Ve())}),3e3)")
@@ -275,12 +274,10 @@ def apply(script):
         '(e.openBlock(),e.createElementBlock("view",{key:2,class:"cost-row"}', "u.value?(e.openBlock()", ""
     )
     # Display the phone's existing playback state. The renderer does not schedule audio.
-    once("const W=[];let q=!1", "const W=[],dlAudio=dlDeckAudio();let q=!1")
-    once("if(dlResetGap(),D=0", "if(dlAudio.reset(),dlResetGap(),D=0")
-    once("zt(),dlResetGap(),he=!1", "zt(),dlAudio.reset(),dlResetGap(),he=!1")
+    once("const W=[];let q=!1", "const W=[],dlAudio=dlDeckAudio();let dlClip=0,q=!1")
     once('const a=String(i.segment_text||"")', 'dlAudio.record(s,i);const a=String(i.segment_text||"")')
     once('const l=String(r.segment_text||"")', 'dlAudio.record(a,r);const l=String(r.segment_text||"")')
-    once("return{url:o.trim(),segmentText:i,mp3_2:s}", "return{url:o.trim(),segmentText:i,mp3_2:s,cohost_text:n.cohost_text}")
+    once("return{url:o.trim(),segmentText:i,mp3_2:s}", "return{url:o.trim(),kind:n.kind,segmentText:i,mp3_2:s,cohost_text:n.cohost_text}")
     once('const{url:e,segmentText:o}=t,i=t.mp3_2||"";', 'const{url:e,segmentText:o}=t,i=t.mp3_2||"";dlAudio.record(e,{segment_text:o,cohost_text:t.cohost_text});')
     once("o.src=e}catch(o)", "dlAudio.select(e),o.src=e}catch(o)")
     once("{url:e,kind:s}", '{url:e,kind:s,text:String(o.segment_text||o.voice_text||"")}')
@@ -288,10 +285,9 @@ def apply(script):
     once("function Ct(){if(M){", "function Ct(){dlAudio.clear();if(M){")
     once("show:t,waitingForScript:o", "deckSnapshot(){void c.value;return he?dlAudio.snapshot(W,pe,F&&!P,q,we):null},show:t,waitingForScript:o")
     # Keep the store alive across page changes, and remove both automatic overlay entry points.
-    once('$t(),B&&_t()&&Nt(!1),setTimeout', 'setTimeout')
     once('l.tryShowFloatIfReady()', 'void 0')
     once('i.startLive(),n("log","at pages/live-detail/live-detail.vue:644"',
-         'await i.startLive(),dlGo("console",true),n("log","at pages/live-detail/live-detail.vue:644"')
+         'await i.startLive(),s.start(),dlGo("console",true),n("log","at pages/live-detail/live-detail.vue:644"')
     once('async function be(){if(!(we.value||i.waitingForScript||i.show))',
          'async function be(){if(dlActiveSession(i))return dlGo("console",true);if(!we.value)')
     once('disabled:we.value||e.unref(i).waitingForScript||e.unref(i).show',
@@ -319,6 +315,109 @@ def apply(script):
          'class:"menu-list glass-card"},[dlLogLink(e),e.createElementVNode("view",{class:"list-row menu-row"')
     once('class:"live-title"},"我的直播间")', 'class:"live-title"},"我的直播间"),dlLiveLink(e,Vt())')
     once('AI 智能体 · 7×24 小时无人值守直播','点蓝 AI · 直播工作台')
+    # Generated text and image results can seed a new room without copying to the clipboard.
+    once('p.value=(null==e?void 0:e.id)??"",fe.value=1',
+         'dlApplyDraft(e,T,V),p.value=(null==e?void 0:e.id)??"",fe.value=1')
+    once('e.createElementVNode("view",{class:"result-content"},[e.createElementVNode("text",{class:"result-text"}',
+         'dlButton(e,"用于新建直播间",()=>dlUseScript(a.value,r.value)),e.createElementVNode("view",{class:"result-content"},[e.createElementVNode("text",{class:"result-text"}')
+    once('e.createElementVNode("view",{class:e.normalizeClass(["copy-btn",{disabled:!o.value||r.value}])',
+         'dlButton(e,"用于新建直播间",()=>{if(!r.value)dlUseScript(o.value)}),e.createElementVNode("view",{class:e.normalizeClass(["copy-btn",{disabled:!o.value||r.value}])')
+    # Editing another room must never change the current session's cohost.
+    once('i.cohostVoiceEnabled=""!==a,ve.value=', 've.value=')
+    once('null!=o&&i.setTaskId(o)', 'dlStop(),dlRunId=e.session_id||null,i.setTaskId(o)')
+    once('s.start(),n("log","at pages/live-detail/live-detail.vue:642"', 'n("log","at pages/live-detail/live-detail.vue:642"')
+    once('type:"auth.frontend",token:this.token,content:[]', 'type:"auth.frontend",token:this.token,session_id:dlRunId,content:[]')
+    once('task_id:this.taskId,account:', 'task_id:this.taskId,session_id:dlRunId,account:')
+    once('"/api/Business2/index",{task_id:e},{raw:!0});if(0!==t.code',
+         '"/api/Business2/index",{task_id:e,session_id:dlRunId},{raw:!0});if(409===t.code)return {ended:true};if(0!==t.code')
+    once('re&&(clearTimeout(re),re=null),t&&t.url){const{url:e,segmentText:o}=t,',
+         '''re&&(clearTimeout(re),re=null),t?.ended)return Rt(true,true);
+         if(t&&t.url){if(t.kind==="huifu"){
+           Ce({type:"huifu_result",content:[{mp3:t.url,segment_text:t.segmentText}]});
+           if(F&&!pe)Ve();
+           return
+         }const{url:e,segmentText:o}=t,''')
+    # A new generation invalidates outstanding requests, delayed interrupts and retries.
+    once('async function Ve(){if(ie)', 'async function Ve(){if(k.value||pe)return;if(ie)')
+    once('function Ce(e){var r;if(n("log","at stores/live.ts:563"',
+         '''function Ce(e){
+           if(!he||e.session_id&&e.session_id!==dlRunId)return;
+           if(e.event==="live.stopped")return Rt(true,true);
+           if(k.value)return;
+           var r;if(n("log","at stores/live.ts:563"''')
+    once('M&&q&&(Ct(),q=!1);',
+         'ae++;ie=false;clearTimeout(re);re=null;dlResetGap();if(q){Ct();q=false}if(we)$e();')
+    once('setTimeout((()=>{he&&q&&ht(e)}),100)', 'dlLater(()=>{if(he&&q&&!k.value)ht(e)},100)')
+    # The native manager is a singleton. A callback left over from an older
+    # clip must not schedule a cohost or skip the new clip.
+    once('o.onCanplay((()=>{try{o.play()}', 'const clip=++dlClip;o.onCanplay((()=>{if(!he||clip!==dlClip||k.value||Q||P)return;try{o.play()}')
+    once('o.onEnded((()=>{if(n("log","at stores/live.ts:1157"', 'o.onEnded((()=>{if(!he||clip!==dlClip)return;dlClip++;if(n("log","at stores/live.ts:1157"')
+    once('o.onError((e=>{n("error","at stores/live.ts:1236"', 'o.onError((e=>{if(!he||clip!==dlClip)return;dlClip++;n("error","at stores/live.ts:1236"')
+    once('const e=Number(o.currentTime||0);e>0&&(z=e)', 'if(!he||clip!==dlClip)return;const e=Number(o.currentTime||0);e>0&&(z=e)')
+    once('if(!F&&!q&&!we)vt()', 'if(!F&&!q&&!we)vt();else if(F&&!pe&&!ie)Ve()')
+    once('he&&!be&&o.value&&', 'he&&!be&&')
+
+    once('function Ie(e,s="",a=""){return be=!0,', 'function Ie(e,s="",a=""){if(!he||k.value)return;return be=!0,')
+    section('o.value&&(i.value=!0,n("log","at stores/live.ts:953"', 'he?F||q||we||Date.now()<dlUntil?',
+            'l.value||(o.value=false,i.value=false,t.value=true,r.value=true,l.value=Date.now(),Vt(true)),')
+    once("if(c.value++,D++,D%60==0)", "if(he&&!k.value&&pe&&!ie)dlCheckReplies(N.value,Ce);if(c.value++,D++,D%60==0)")
+    once("resumeAudio:function(){if(Q=!1,M&&q)", "resumeAudio:function(){Q=false;if(k.value)return;if(M&&q)")
+    once("function Ee(e,t,o,i){var r;", "function Ee(e,t,o,i){if(!he||k.value)return;var r;")
+    once("async _submitComment(e){var t,n,o,i,r;if(!this.submitUrl)",
+         "async _submitComment(e){var t,n,o,i,r;if(Vt().userPaused||!this.submitUrl)")
+    retry = 'setTimeout((()=>{he&&Ve()}),'
+    if script.count(retry) != 3:
+        raise ValueError("无法定位主讲重试")
+    script = script.replace(retry, 'dlLater((()=>{he&&Ve()}),')
+    once('setTimeout((()=>{he&&!be&&', 'dlLater((()=>{he&&!be&&')
+    once('return void n("warn","at stores/live.ts:578"', 'uni.showToast({title:t?.message||"直播任务异常",icon:"none"});return void n("warn","at stores/live.ts:578"')
+    # Never depend on a live socket to acknowledge a stop. Local cleanup is immediate.
+    once('async function Rt(e=!1){var a;', 'async function Rt(e=!1,remote=false){')
+    section('try{const e=ee(),t=(null==(a=H().user)?void 0:a.id)??0,o=Number(N.value);',
+            'V.close(),t.value=!1,r.value=!1,l.value=0',
+            'const id=N.value,run=dlRunId;dlRunId=null;')
+    once('V.close(),t.value=!1,r.value=!1,l.value=0','ee().stop(),t.value=!1,r.value=!1,l.value=0')
+    once('L&&(L(),L=null)}function Mt(e)', '''L&&(L(),L=null);
+        if(id&&!remote)try{await dlEndRoom(id,run)}catch(err){
+          dlMessage("手机已停播，电脑未确认",err.message+"。请在直播间列表打开原场次，核实后使用强制关播。")
+        }}function Mt(e)''')
+    section('try{s.send({type:"live.stop",user_id:o,content:[{task_id:t}]}),',
+            '}catch(a){n("error","at pages/live-detail/',
+            '''try{if(i.taskId)await i.stopLive(true);else{
+              await dlEndRoom(t,null);uni.showToast({title:"电脑已确认关播",icon:"success"})
+            }''')
+    # A disabled time announcement needs no timer. A disconnect releases listeners and
+    # must allow interrupted narration to resume instead of leaving it paused.
+    section('async function Pt(e){try{const o=Ae();if(e){', 'function qt(e,t){a.value=',
+            '''let dlClock=null,dlConnection=0;
+            function Wt(){clearTimeout(dlClock);dlClock=null;clearInterval(T);T=null}
+            let Ut=[];
+            function zt(){dlConnection++;Wt();for(const off of Ut)try{off()}catch{}Ut=[]}
+            async function Pt(enable){
+              const bridge=Ae();zt();const turn=dlConnection;
+              if(!enable){
+                m.value="disconnected";
+                await bridge.stop();
+                return;
+              }
+              const announce=()=>{if(he&&!k.value&&turn===dlConnection)Ne()};
+              Ut=[bridge.onOpen(()=>{
+                if(turn!==dlConnection)return;
+                Wt();
+                const freq=Number(C.value)||0;
+                if(freq<=0)return;
+                const delay=freq%60===0?Math.max(1000,60000-Date.now()%60000):3000;
+                dlClock=setTimeout(()=>{
+                  if(!he||turn!==dlConnection)return;
+                  announce();T=setInterval(announce,freq*1000)
+                },delay)
+              }),bridge.onClose(()=>{if(turn===dlConnection)Wt()})];
+              m.value="connecting";
+              try{await bridge.start()}catch(err){
+                if(turn!==dlConnection)return;
+                zt();m.value="disconnected";throw err
+              }
+            }''')
     once(
         "function B(e,t={}){",
         Path(__file__).with_suffix(".js").read_text(encoding="utf-8")

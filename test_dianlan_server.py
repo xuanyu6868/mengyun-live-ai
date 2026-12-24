@@ -178,6 +178,37 @@ class DianlanServerTest(unittest.TestCase):
         self.assertEqual(diagnostic["code"], 1)
         self.assertIn("connection test", self.engine.client_log.read_text(encoding="utf-8"))
 
+    def test_session_stop_and_reconnect_do_not_consume_next_clip(self):
+        def post(path, **data):
+            return self.client.post("/api/" + path, headers=self.headers, json=data).json()
+
+        project = post("project/add", huashu_youhua="开场。第二段。")["data"]
+        tid, run = project["task_id"], project["session_id"]
+        self.assertNotIn("session_id", self.engine.get_project(tid))
+        self.assertEqual(self.client.post("/api/project/stop", json={"task_id": tid}).status_code, 401)
+        self.assertEqual(post("project/stop")["code"], 422)
+        self.assertEqual(post("project/stop", task_id=9999)["code"], 409)
+        self.assertEqual(self.wait_for_audio(tid)["kind"], "main")
+        with self.client.websocket_connect("/ws") as ws:
+            self.assertEqual(ws.receive_json()["event"], "live.connected")
+            ws.send_json({"type": "auth.frontend", "token": self.settings.token, "session_id": run})
+            self.assertEqual(ws.receive_json()["event"], "live.authenticated")
+            ws.send_json({"type": "live.stop", "content": []})
+            self.assertEqual(ws.receive_json()["event"], "live.error")
+            self.assertIsNone(post("Business2/index", task_id=tid, session_id=run, reply_only=True)["data"])
+            self.assertEqual(self.wait_for_audio(tid)["segment_text"], "第二段。")
+            new_run = post("project/restart", task_id=tid)["data"]["session_id"]
+            self.assertNotEqual(run, new_run)
+            self.assertEqual(ws.receive_json()["event"], "live.stopped")
+        for path in ("project/stop", "Business2/index"):
+            self.assertEqual(post(path, task_id=tid, session_id=run)["code"], 409)
+        result = post("sv.liveTask/submitTaskRecord", task_id=tid, session_id=run, comment_content="过期问题")
+        self.assertEqual(result["data"]["reply_status"], "inactive")
+        self.assertEqual(self.engine.session_id, new_run)
+        for _ in range(2):
+            self.assertTrue(post("project/stop", task_id=tid, session_id=new_run)["data"]["stopped"])
+        self.assertIsNone(self.engine.active_task_id)
+
     def test_websocket_auth_first_script_event_and_stop(self):
         task_id = self.create_project()
         with self.client.websocket_connect("/ws") as websocket:

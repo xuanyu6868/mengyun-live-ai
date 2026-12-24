@@ -214,6 +214,7 @@ class WSClient:
         self.loop = asyncio.get_running_loop()
         self.outbox: asyncio.Queue = asyncio.Queue(maxsize=200)
         self.authenticated = False
+        self.session_id = None
 
     def put_nowait(self, payload: dict[str, Any], current=None) -> None:
         payload = (payload, current)
@@ -275,6 +276,7 @@ class LocalLiveEngine(VoiceServices):
         self.custom_voices: dict[str, dict[str, Any]] = {}
         self.active_task_id: str | None = None
         self.generation = 0
+        self.session_id = None
         self.cycle = None
         self.main_queue: deque[dict[str, Any]] = deque()
         self.main_synth_job: str | None = None
@@ -318,6 +320,8 @@ class LocalLiveEngine(VoiceServices):
             task_id = str(supplied or (max([int(k) for k in self.projects if k.isdigit()] or [1000]) + 1))
             project = dict(self.projects.get(task_id, {}))
             project.update({key: value for key, value in payload.items() if value is not None})
+            # A room can be restarted many times. Never persist the playback session.
+            project.pop("session_id", None)
             if "zhulitext" in payload:
                 project["product_notes"] = str(payload["zhulitext"] or "")[:2000]
             elif "product_notes" in payload:
@@ -361,10 +365,16 @@ class LocalLiveEngine(VoiceServices):
                     self.projects[task_id] = previous
                 raise
             self._activate_locked(task_id)
-            return dict(project)
+            return dict(project, session_id=self.session_id)
 
     def _activate_locked(self, task_id: str | None) -> None:
+        for client in tuple(self.clients):
+            if client.session_id:
+                self.clients.discard(client)
+                client.put_threadsafe({"code": 1, "event": "live.stopped", "type": "live.stopped",
+                                       "session_id": client.session_id, "content": []})
         self.active_task_id = task_id
+        self.session_id = uuid.uuid4().hex if task_id else None
         self.generation += 1
         self.cycle = ScriptCycle(self.projects[task_id]) if task_id else None
         for pending in self.events.values():
@@ -407,6 +417,17 @@ class LocalLiveEngine(VoiceServices):
         with self.lock:
             if task_id is None or self.active_task_id == str(task_id):
                 self._activate_locked(None)
+
+    def stop_session(self, task_id, session_id=None):
+        with self.lock:
+            if not task_id:
+                return fail("缺少直播任务编号", 422)
+            if self.active_task_id is None:
+                return ok({"stopped": True}, "直播已结束")
+            if self.active_task_id != str(task_id) or (session_id and session_id != self.session_id):
+                return fail("当前已是另一场直播，未结束新场次", 409)
+            self._activate_locked(None)
+            return ok({"stopped": True}, "直播已结束")
 
     def status(self) -> dict[str, Any]:
         with self.lock:
@@ -516,6 +537,7 @@ class LocalLiveEngine(VoiceServices):
             item = self._background_audio(text, cfg, generation)
             if not item:
                 return
+            item["kind"] = "main"
             if project.get("zhuliyinpin"):
                 line = cohost_line(project, text, cycle.cursor)
                 if line:
@@ -560,15 +582,15 @@ class LocalLiveEngine(VoiceServices):
             }
         )
 
-    def next_main_audio(self, task_id: Any) -> dict[str, Any] | None:
+    def next_main_audio(self, task_id: Any, session_id=None, reply_only=False) -> dict[str, Any] | None:
         key = str(task_id or "")
         with self.lock:
-            if self.active_task_id != key:
+            if self.active_task_id != key or (session_id and session_id != self.session_id):
                 return None
             # With no connected WebSocket, let an authenticated poll receive the reply once.
             if self.ready_replies:
                 return self.public_audio(self.ready_replies.popleft())
-            if self._holding_main():
+            if reply_only or self._holding_main():
                 return None
             item = self.main_queue.popleft() if self.main_queue else None
             if item is not None:
@@ -581,6 +603,9 @@ class LocalLiveEngine(VoiceServices):
             if self.ready_replies:
                 while self.ready_replies:
                     self._send_event("huifu", self.ready_replies.popleft())
+            # Reconnecting must not consume a prefetched segment or restart the first clip.
+            if self.first_pushed:
+                return
             if self._holding_main():
                 self.deferred_first = True
                 return
@@ -681,6 +706,8 @@ class LocalLiveEngine(VoiceServices):
         lane = "reply" if kind == "huifu" else "other"
         with self.lock:
             task_id = str(payload.get("task_id") or self.active_task_id or "")
+            if payload.get("session_id") and payload["session_id"] != self.session_id:
+                return "inactive"
             if not task_id or self.active_task_id != task_id:
                 return "inactive"
             now = time.monotonic()
@@ -773,6 +800,7 @@ class LocalLiveEngine(VoiceServices):
                         return
                 if lane == "reply":
                     item = self._media_item(text, dict(cfg, is_comment=True))
+                    item["kind"] = "huifu"
                 else:
                     item = self._background_audio(text, cfg, generation)
                 if not item:
@@ -911,7 +939,7 @@ def create_app(settings: Settings, engine: LocalLiveEngine | None = None) -> tup
     async def login(request: Request) -> dict[str, Any]:
         payload = await request_data(request)
         if str(payload.get("account") or "") != settings.account or not hmac.compare_digest(
-            str(payload.get("password") or ""), settings.password
+            str(payload.get("password") or "").encode(), settings.password.encode()
         ):
             return fail("账号或密码不正确")
         info = user_info(settings)
@@ -952,6 +980,11 @@ def create_app(settings: Settings, engine: LocalLiveEngine | None = None) -> tup
     async def project_restart(request: Request) -> dict[str, Any]:
         payload = await request_data(request)
         return project_result(payload, "重启成功")
+
+    @app.post("/api/project/stop", dependencies=[Depends(authorized)])
+    async def project_stop(request: Request) -> dict[str, Any]:
+        payload = await request_data(request)
+        return live.stop_session(payload.get("task_id"), payload.get("session_id"))
 
     @app.post("/api/project/lists", dependencies=[Depends(authorized)])
     async def project_lists() -> dict[str, Any]:
@@ -1043,7 +1076,11 @@ def create_app(settings: Settings, engine: LocalLiveEngine | None = None) -> tup
     @app.post("/api/Business2/index", dependencies=[Depends(authorized)])
     async def next_script(request: Request) -> dict[str, Any]:
         payload = await request_data(request)
-        return ok(live.next_main_audio(payload.get("task_id")))
+        with live.lock:
+            session_id = payload.get("session_id")
+            if session_id and session_id != live.session_id:
+                return fail("本场直播已结束", 409)
+            return ok(live.next_main_audio(payload.get("task_id"), session_id, payload.get("reply_only") is True))
 
     @app.post("/api/Business3/create_huashu", dependencies=[Depends(authorized)])
     async def create_script(request: Request) -> dict[str, Any]:
@@ -1151,6 +1188,12 @@ def create_app(settings: Settings, engine: LocalLiveEngine | None = None) -> tup
                         await websocket.close(code=1008, reason="invalid token")
                         break
                     initial = not client.authenticated
+                    if initial:
+                        client.session_id = message.get("session_id")
+                    if client.session_id and client.session_id != live.session_id:
+                        await websocket.send_json({"event": "live.stopped", "session_id": client.session_id,
+                                                   "code": 1, "content": []})
+                        break
                     client.authenticated = True
                     client.put_nowait(
                         {
@@ -1168,13 +1211,18 @@ def create_app(settings: Settings, engine: LocalLiveEngine | None = None) -> tup
                     continue
                 elif not client.authenticated:
                     client.put_nowait({"code": 0, "event": "live.error", "data": {"message": "请先登录"}})
+                elif client.session_id and client.session_id != live.session_id:
+                    break
                 elif message_type == "live.stop":
                     content = message.get("content") or [{}]
                     first = content[0] if isinstance(content, list) else content
                     if not isinstance(first, dict):
                         continue
-                    live.stop(first.get("task_id"))
-                    client.put_nowait({"code": 1, "event": "live.stopped", "type": "live.stopped", "content": []})
+                    result = live.stop_session(first.get("task_id"), client.session_id or first.get("session_id"))
+                    if result["code"] != 1:
+                        client.put_nowait({"code": 0, "event": "live.error", "data": {"message": result["msg"]}})
+                    elif not client.session_id:
+                        client.put_nowait({"code": 1, "event": "live.stopped", "type": "live.stopped", "content": []})
                 elif message_type in EVENT_TYPES:
                     content = message.get("content") or [{}]
                     for event in content if isinstance(content, list) else [content]:

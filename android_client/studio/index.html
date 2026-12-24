@@ -102,8 +102,8 @@ const pages={
 const demo=!/^https?:$/.test(location.protocol)||location.pathname!=='/studio'||new URLSearchParams(location.search).has('preview');
 const templates=['晓晓','晓伊','晓涵','云希'].map((name,i)=>({id:i+1,name,sub:['自然亲切 · 女声','轻快活泼 · 女声','温柔舒缓 · 女声','清晰沉稳 · 男声'][i]}));
 const sample={title:'饭飘湘 · 钟楼店',product:'招牌湘菜双人餐',price:'89',notes:'剁椒鱼头、小炒黄牛肉二选一，含时蔬和两碗米饭。周末可用，到店前请提前预约。',script:'今天的双人餐只要 89 元，招牌剁椒鱼头和小炒黄牛肉，大家更喜欢哪一道？\n想吃辣一点的，可以试试小炒黄牛肉。',voice:1,rate:1,style:'自然聊天',strategy:0,reply:true,room:''};
-const blank={...sample,title:'',product:'',price:'',notes:'',script:'',room:''};
-let data={...(demo?sample:blank)},voices=templates.slice(),rooms=demo?[{...sample,id:101},{...sample,id:102,title:'春日上新 · 茶饮专场',product:'桂花乌龙茶',price:'16',notes:'中杯冷泡茶，可以选择少冰。',script:'今天的新品是桂花乌龙茶，一杯 16 元。',voice:2}]:[],scripts=demo?rooms.map(r=>({title:r.product,script:r.script})):[],session='',currentTask=null,sessionName='',socket=null,media=null,waiting=[],poll=0,timeout=0,playState='',needTap=false,liveStart=0,elapsed=0,paused=false,tab=0,filter=0,chat=[],queue=[],count=0,answered=0,now='',online=false,customFile=null;
+const blank={...sample,voice:0,title:'',product:'',price:'',notes:'',script:'',room:''};
+let data={...(demo?sample:blank)},voices=templates.slice(),rooms=demo?[{...sample,id:101},{...sample,id:102,title:'春日上新 · 茶饮专场',product:'桂花乌龙茶',price:'16',notes:'中杯冷泡茶，可以选择少冰。',script:'今天的新品是桂花乌龙茶，一杯 16 元。',voice:2}]:[],scripts=demo?rooms.map(r=>({title:r.product,script:r.script})):[],session='',currentTask=null,sessionName='',socket=null,media=null,waiting=[],poll=0,runId=null,pulling=null,playState='',needTap=false,liveStart=0,elapsed=0,paused=false,tab=0,filter=0,chat=[],queue=[],count=0,answered=0,now='',online=false,customFile=null;
 const storage='dianlan-v2-'+(demo?'preview':'client');
 try{let local=JSON.parse(localStorage.getItem(storage)||'{}');if(local.data)data={...data,...local.data};if(local.scripts)scripts=local.scripts;if(demo&&local.rooms)rooms=local.rooms;if(demo&&local.voices)voices=local.voices}catch{}
 function save(){try{localStorage.setItem(storage,JSON.stringify({data,scripts,rooms:demo?rooms:undefined,voices:demo?voices:undefined}));return true}catch{return false}}
@@ -181,13 +181,13 @@ function entries(){
 }
 function actions(){
  return !isActive?button('搭建直播','go:setup','action grow','plus'):
- ib('stop','end','结束直播','soft danger sq')+(!demo&&playState==='连接中断'?button('重新连接','reconnect','action grow','link'):button(paused?'继续讲解':needTap?'点击播放':'暂停讲解','pause','action grow',paused||needTap?'play':'pause'))+button('插播','insert','soft','mic')
+ ib('stop','end','结束直播','soft danger sq')+(button(paused?'继续讲解':needTap?'点击播放':'暂停讲解','pause','action grow',paused||needTap?'play':'pause'))+button('插播','insert','soft','mic')
 }
 function live(){
  bar(actions());
  if(!isActive)return mast('STUDIO','准备开播','选择上次的配置，或重新搭建。')+roomList();
- return `<div class="between"><h2 class="clip">${safe(liveTitle)}</h2>${button('悬浮窗','go:floating','tag','float')}</div>
- <div class="hero now"><div class="between"><div class="row"><span class="status"><i class="dot"></i>${paused?'已暂停':demo?'模拟直播':online?'播报中':'连接中'}</span><span class="tn clock">${clock(seconds())}</span></div><span class="sm clip" style="color:#c0cae2;max-width:40%">${safe(sessionName)}</span></div>
+ return `<div class="between"><h2 class="clip">${safe(liveTitle)}</h2>${!demo&&!online&&socket?.readyState===3?button('重新连接','reconnect','tag','link'):button('悬浮窗','go:floating','tag','float')}</div>
+ <div class="hero now"><div class="between"><div class="row"><span class="status"><i class="dot"></i>${paused?'已暂停':demo?'模拟直播':online?'播报中':socket?.readyState===3?'轮询中':'连接中'}</span><span class="tn clock">${clock(seconds())}</span></div><span class="sm clip" style="color:#c0cae2;max-width:40%">${safe(sessionName)}</span></div>
  ${art('wave')}<div class="current"><div class="row gap6 mint kicker">${pulse}${safe(paused?'暂停讲解':playState||'正在讲解')}</div><div class="reading">${safe(now||'正在准备第一段话术…')}</div></div></div>
  <div class="stats"><div><b>${count}</b><small>${demo?'收到评论':'本机提问'}</small></div><div><b class="mint">${answered}</b><small>已回复</small></div><div><b class="vio">${Math.max(0,count-answered)}</b><small>待回复</small></div></div>
  <div>${tabs(['互动消息','播放队列'],tab,'tab',button('模拟评论','comment','link','plus'))}<div id="messages">${entries()}</div></div>`
@@ -284,16 +284,17 @@ function demoStart(sampleMode=false){
 function apiPath(p){return '/api/'+p}
 async function api(path,body={}){
  if(demo)throw Error('当前为内页预览');
- const form=body instanceof FormData,ctrl=new AbortController(),t=setTimeout(()=>ctrl.abort(),['Business1/sinitiate','local/preview','local/default-voice'].includes(path)?310000:90000);
+ const form=body instanceof FormData,ctrl=new AbortController(),t=setTimeout(()=>ctrl.abort(),['Business1/sinitiate','local/preview','local/default-voice'].includes(path)?310000:path==='project/stop'?8000:90000);
  try{
  const res=await fetch(path.startsWith('/')?path:apiPath(path),{method:body===null?'GET':'POST',headers:{...(session?{token:session}:{}),...(form?{}:{'Content-Type':'application/json'})},body:body===null?undefined:form?body:JSON.stringify(body),signal:ctrl.signal,cache:'no-store'});
  if(!res.ok)throw Error(res.status===401?'请重新登录':'服务不可用，请检查连接');
- const d=await res.json();if(d.code!==undefined&&d.code!==1)throw Error(d.msg||'操作未完成');return d.data??(d.code!==undefined?null:d)
+ const d=await res.json();if(d.code!==undefined&&d.code!==1)throw Object.assign(Error(d.msg||'操作未完成'),{code:d.code});return d.data??(d.code!==undefined?null:d)
  }finally{clearTimeout(t)}
 }
 async function loadRooms(){
  const [vs,rs]=await Promise.all([api('Business1/live_voice_clone_list'),api('project/lists')]);
  voices=vs.map(v=>({...v,id:+v.id,name:String(v.name).split('·')[0],sub:(templates[v.id-1]?.sub||(v.verified?'已验证克隆音色':'参考音色 · 待试听'))+(v.is_default?' · 电脑默认':'')}));
+ if(!data.voice)data.voice=voices.find(v=>v.is_default)?.id||1;
  rooms=rs.map(r=>({...blank,title:r.config_name,id:r.task_id,script:r.huashu_youhua||r.huashu||'',voice:+r.live_voice_clone_id||1,rate:Number(r.speed1)||1,style:styles.includes(r.reply_style)?r.reply_style:styles[0],strategy:Number(r.strategy)||0,reply:![false,'false',0,'0'].includes(r.reply_enabled),notes:r.mobile_notes??r.product_notes??'',price:r.mobile_price||'',product:r.mobile_product||''}))
 }
 function lines(){return [data.product,data.price?data.price+' 元':'',data.notes].filter(Boolean).join('，')}
@@ -305,26 +306,35 @@ async function signin(){
  }
  let dest=routeAfterLogin||'setup';routeAfterLogin='';stack=[];go(dest,false);notify(demo?'已进入预览模式':'登录成功')
 }
-function networkStart(task){
+function networkStart(task,id){
+ runId=id;online=false;
  isActive=true;paused=false;currentTask=task;liveTitle=title();sessionName=voice().name;chat=[];count=answered=elapsed=0;queue=[];waiting=[];liveStart=Date.now();now='';playState='等待主讲';
- connectSocket()
+ connectSocket();schedule(1600)
 }
 function connectSocket(){
  const ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws');socket=ws;
- ws.onopen=()=>ws.send(JSON.stringify({type:'auth.frontend',token:session}));
+ ws.onopen=()=>ws.send(JSON.stringify({type:'auth.frontend',token:session,session_id:runId}));
  ws.onmessage=e=>{
   if(ws!==socket||!isActive)return;const m=JSON.parse(e.data),type=m.type||m.event;
   if(type==='ping'){ws.send('{"type":"pong"}');return}
-  if(type==='live.authenticated'){online=true;if(playState==='连接中断')playState=media?'正在讲解':'等待主讲';refreshLive();schedule(1600);return}
-  if(type==='live.stopped'){closeLive();return}
+  if(type==='live.authenticated'){online=true;refreshLive();schedule(1600);return}
+  if(type==='live.stopped'){if(!m.session_id||m.session_id===runId)closeLive();return}
   if(type==='live.error'||m.code===0){if(type==='huifu_result'){const line=[...chat].reverse().find(x=>!x[3]&&!x[4]);if(line)line[4]='回复失败';refreshLive()}notify(m.data?.message||m.content?.[0]?.fail_txt||'互动未成功');return}
   for(const part of m.content||[]){
    if(!part.audio_url&&!part.mp3)continue;
-   if(type==='huifu_result'){const a=[...chat].reverse().find(x=>!x[3]&&!x[4]);if(a)a[3]=part.voice_text;else{chat.unshift(['互动回复','来自直播间',timeLabel(),part.voice_text]);count++}answered++}
-   addAudio(part,type!=='follow_up_script_result')
+   receiveAudio(part,type!=='follow_up_script_result',type==='huifu_result')
   }
  };
- ws.onclose=()=>{if(socket===ws&&isActive){online=false;playState='连接中断';refreshLive();notify('连接已断开，请重新连接服务')}};
+ ws.onclose=()=>{if(socket===ws&&isActive){online=false;refreshLive();notify('实时连接中断，已切换到轮询');schedule()}};
+}
+function receiveAudio(part,priority,reply){
+ if(reply){
+  const a=[...chat].reverse().find(x=>!x[3]&&!x[4]);
+  if(a)a[3]=part.voice_text;
+  else{chat.unshift(['互动回复','来自直播间',timeLabel(),part.voice_text]);count++}
+  answered++;
+ }
+ addAudio(part,priority)
 }
 function addAudio(part,priority){
  if(!isActive)return;
@@ -339,8 +349,20 @@ function addAudio(part,priority){
 }
 function schedule(ms=550){clearTimeout(poll);if(!demo&&isActive&&!paused)poll=setTimeout(pull,ms)}
 async function pull(){
- const id=currentTask,ws=socket;if(!isActive||paused||!online||waiting.some(x=>!x.priority))return;
- try{const item=await api('Business2/index',{task_id:id});if(socket!==ws||id!==currentTask)return;if(item)addAudio(item,false);else schedule()}catch(e){if(socket===ws){notify('等待服务器恢复');schedule(2500)}}
+ const id=runId;
+ const buffered=waiting.some(x=>!x.priority);
+ if(!isActive||paused||pulling||(buffered&&online))return;
+ const ticket=pulling={};
+ try{
+  const item=await api('Business2/index',{task_id:currentTask,session_id:id,reply_only:buffered});
+  if(ticket!==pulling||!isActive||id!==runId)return;
+  if(item)receiveAudio(item,item.kind==='huifu',item.kind==='huifu');
+  schedule();
+ }catch(e){
+  if(ticket!==pulling||!isActive||id!==runId)return;
+  if(e.code===409){closeLive();notify('本场直播已结束');return}
+  notify('等待服务器恢复');schedule(2500)
+ }finally{if(ticket===pulling)pulling=null}
 }
 function playNext(){
  if(!isActive||paused||media||demo)return;
@@ -355,7 +377,7 @@ function playNext(){
  refreshLive();schedule(900)
 }
 function closeLive(){
- clearTimeout(poll);clearTimeout(timeout);isActive=false;currentTask=null;online=false;paused=false;needTap=false;elapsed=0;
+ clearTimeout(poll);pulling=null;runId=null;isActive=false;currentTask=null;online=false;paused=false;needTap=false;elapsed=0;
  if(socket){const s=socket;socket=null;s.close()}
  if(media){media.pause();if(media.src.startsWith('blob:'))URL.revokeObjectURL(media.src);media=null}
  for(const it of waiting)if(it.file)URL.revokeObjectURL(it.audio_url);
@@ -427,35 +449,47 @@ async function run(act){
  if(demo){const id=data.id||Date.now();data.id=id;rooms=[{...data},...rooms.filter(x=>x.id!==id)];demoStart()}
  else{
  const r=await api(data.id?'project/restart':'project/add',{task_id:data.id,config_name:data.title,huashu_youhua:data.script,live_voice_clone_id:data.voice,speed1:+data.rate,speed2:+data.rate,reply_enabled:data.reply,reply_style:data.style,strategy:data.strategy,product_notes:lines(),mobile_price:data.price,mobile_product:data.product,mobile_notes:data.notes});
- data.id=r.task_id;rooms=[{...data},...rooms.filter(x=>String(x.id)!==String(data.id))];networkStart(r.task_id)
+ data.id=r.task_id;rooms=[{...data},...rooms.filter(x=>String(x.id)!==String(data.id))];networkStart(r.task_id,r.session_id)
  }
  tab=0;save();go('live');break}
  case 'reconnect':{
  const st=await api('local/status',null);
  if(!isActive||String(st.active_task_id)!==String(currentTask)){closeLive();notify('当前任务已结束');break}
- if(socket?.readyState!==1&&socket?.readyState!==0){connectSocket();playState='重新连接中';refreshLive()}
+ if(socket?.readyState!==1&&socket?.readyState!==0){connectSocket();refreshLive()}
  break}
  case 'pause':{
  if(needTap||paused){
   if(media)await media.play();
   if(paused)liveStart=Date.now();paused=false;needTap=false;playState='正在讲解';
-  if(!demo&&!media)playNext()
+  if(!demo){if(!media)playNext();else schedule()}
  }else{elapsed=seconds();paused=true;if(media)media.pause()}
  refreshLive();break}
  case 'end':verify('结束本场播报？','停止当前讲解和互动，保留直播配置。','stop','结束播报');break;
  case 'stop':{
- dismiss();if(demo)closeLive();else if(socket?.readyState===1){socket.send(JSON.stringify({type:'live.stop',content:[{task_id:currentTask}]}));timeout=setTimeout(()=>notify('等待服务确认，请检查连接'),3500)}else{closeLive();notify('仅停止本机播放，请确认服务器状态')}break}
+ dismiss();if(demo){closeLive();break}
+ const id=runId;
+ if(!paused){elapsed=seconds();paused=true;media?.pause();refreshLive()}
+ try{
+  await api('project/stop',{task_id:currentTask,session_id:id});
+  if(isActive&&id===runId)closeLive()
+ }catch(err){
+  if(isActive&&id===runId){
+   if(err.code===409){closeLive();notify(err.message)}
+   else notify('手机已暂停，电脑未确认，请联网后再次结束')
+  }
+ }
+ break}
  case 'comment':
  sheet('模拟观众评论',field('昵称','_name','',0,'text','小云')+field('评论内容','_question','输入一条问题',3)+button('发送评论','send','action','send'));break;
  case 'send':{
  const q=val('_question'),user=val('_name')||'观众';if(!q)throw Error('请输入评论内容');
  const line=[user,q,timeLabel(),''];
  if(!isActive)throw Error('请先开始播报');
- if(!demo&&!online)throw Error('实时消息尚未连接');
+
  if(demo&&!data.reply)throw Error('这场未启用自动回复');
  chat.unshift(line);count++;tab=0;
  try{
- if(!demo){const r=await api('sv.liveTask/submitTaskRecord',{task_id:currentTask,comment_type:'comment',nickname:user,comment_content:q});if(!r.reply_queued)throw Error(({disabled:'这场未启用自动回复',duplicate:'重复评论已合并',full:'评论队列已满'})[r.reply_status]||'当前任务未接收此评论')}
+ if(!demo){const r=await api('sv.liveTask/submitTaskRecord',{task_id:currentTask,session_id:runId,comment_type:'comment',nickname:user,comment_content:q});if(!r.reply_queued)throw Error(({disabled:'这场未启用自动回复',duplicate:'重复评论已合并',full:'评论队列已满'})[r.reply_status]||'当前任务未接收此评论')}
  }catch(err){if(chat.includes(line)){chat.splice(chat.indexOf(line),1);count--}throw err}
  dismiss();refreshLive();
  if(demo&&data.reply)setTimeout(()=>{if(!chat.includes(line))return;line[3]=/钱|价格|多少/.test(q)&&data.price?'这款是 '+data.price+' 元。':data.notes||'你说的是哪一款呀？';answered++;refreshLive()},1000);break}

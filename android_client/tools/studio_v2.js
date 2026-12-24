@@ -67,7 +67,7 @@ function dlConsolePage(v){
  return v.defineComponent({__name:"console",setup(){
    At();
    const live=Vt(), ui=v.ref({sheet:"",address:live.liveId||""});
-   let busy=false;
+   let busy=false,stopping=false;
    function act(key,value){
      const state=ui.value;
      if(key==="back")return uni.navigateBack({fail:()=>dlGo("home",true)});
@@ -77,6 +77,7 @@ function dlConsolePage(v){
      if(key==="sheet"){state.sheet=value;if(value==="settings")state.address=live.liveId||""}
      if(key==="read"){state.back=state.sheet==="queue";state.read=value;state.sheet="read"}
      if(key==="address")state.address=value;
+     if(key==="simulate")return dlSimulate(live);
      if(key==="connect"){
        if(busy)return;
        const on=["connected","connecting"].includes(live.danmuStatus);
@@ -85,9 +86,9 @@ function dlConsolePage(v){
        busy=true;
        Promise.resolve(live.toggleDanmu(!on)).catch(()=>dlMessage("弹幕连接失败","请检查地址和网络")).finally(()=>{busy=false});
      }
-     if(key==="stop"&&!busy&&dlActiveSession(live)){
-       busy=true;
-       Promise.resolve(live.stopLive(true)).then(()=>{state.sheet=""}).catch(()=>dlMessage("结束失败","请核对直播状态")).finally(()=>{busy=false})
+     if(key==="stop"&&!stopping&&dlActiveSession(live)){
+       stopping=true;
+       Promise.resolve(live.stopLive(true)).then(()=>{state.sheet=""}).catch(()=>dlMessage("结束失败","请核对直播状态")).finally(()=>{stopping=false})
      }
    }
    return ()=>{
