@@ -1,0 +1,55 @@
+点蓝 Android 客户端参考源码说明
+==============================
+
+目录：D:\mengyun-live-ai\android_client\source
+
+一、核心阅读入口
+----------------
+
+1. business\app-service.pretty.js
+   格式化后的 uni-app / Vue 核心业务代码，约 31,000 行。
+   页面、直播任务、音频播放、弹幕连接、悬浮窗和服务器协议主要在这里。
+   后续分析客户端业务时，优先阅读这个文件。
+
+2. web\app-service.js
+   APK 中原始压缩业务 JS，与安装包内文件一致。
+   需要核对构建输入或精确文本时使用。
+
+3. web\
+   uni-app 编译后的 Web 资源，包括：
+   - app-config.js、app-config-service.js、app.css
+   - manifest.json
+   - pages\ 下各页面样式
+   - static\ 下图片、音频选择页、悬浮页和抖音脚本
+
+二、Android 原生参考代码
+------------------------
+
+1. java\
+   反编译得到的 Java 源码。
+   其中 uni\app\dianlan 为应用自身少量类，其他大部分为 DCloud、AndroidX 和第三方组件。
+
+2. resources\
+   反编译得到的 Android 资源。
+   - AndroidManifest.xml：包名、权限、组件和网络安全配置。
+   - res\：图片、样式、XML 配置等资源。
+   - assets\：APK 内置资源。
+
+三、接口索引
+------------
+
+api_inventory.json
+   业务接口、服务器地址、存储键和对应 JS 行号的机器可读清单。
+
+四、与正式构建的关系
+--------------------
+
+本目录是反编译整理出的参考源码，不是原厂 HBuilderX / Vue 工程，不能直接用 HBuilderX 打开并重新编译。
+
+当前正式客户端构建方式仍为：
+- 构建输入：android_client\packages\dianlan-base.apk
+- 构建工具：android_client\tools\build_local_client.py
+- 一键入口：android_client\tools\构建本地客户端.bat
+- 成品输出：android_client\packages\点蓝智能数字人-梦云本地服务器.apk
+
+仅修改 source 中的参考代码不会自动改变成品 APK。需要调整正式客户端时，应同步修改构建工具中的对应配置，或另行整理为可独立编译的 uni-app 工程。

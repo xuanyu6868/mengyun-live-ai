@@ -1,0 +1,272 @@
+package kotlinx.coroutines.flow;
+
+import kotlin.Metadata;
+import kotlin.ResultKt;
+import kotlin.Unit;
+import kotlin.coroutines.Continuation;
+import kotlin.coroutines.intrinsics.IntrinsicsKt;
+import kotlin.coroutines.jvm.internal.DebugMetadata;
+import kotlin.coroutines.jvm.internal.SuspendLambda;
+import kotlin.jvm.functions.Function1;
+import kotlin.jvm.functions.Function2;
+import kotlin.jvm.functions.Function3;
+import kotlin.jvm.internal.Ref;
+import kotlin.time.Duration;
+import kotlinx.coroutines.CoroutineScope;
+import kotlinx.coroutines.DelayKt;
+import kotlinx.coroutines.channels.ProduceKt;
+import kotlinx.coroutines.channels.ProducerScope;
+import kotlinx.coroutines.channels.ReceiveChannel;
+import kotlinx.coroutines.flow.internal.FlowCoroutineKt;
+import kotlinx.coroutines.flow.internal.NullSurrogateKt;
+import kotlinx.coroutines.selects.SelectImplementation;
+
+/* compiled from: Delay.kt */
+@Metadata(m3275d1 = {"\u0000,\n\u0000\n\u0002\u0018\u0002\n\u0002\b\u0002\n\u0002\u0018\u0002\n\u0002\u0010\t\n\u0000\n\u0002\u0018\u0002\n\u0002\b\u0007\n\u0002\u0018\u0002\n\u0002\u0010\u0002\n\u0002\u0018\u0002\n\u0002\b\t\u001a2\u0010\u0000\u001a\b\u0012\u0004\u0012\u0002H\u00020\u0001\"\u0004\b\u0000\u0010\u0002*\b\u0012\u0004\u0012\u0002H\u00020\u00012\u0012\u0010\u0003\u001a\u000e\u0012\u0004\u0012\u0002H\u0002\u0012\u0004\u0012\u00020\u00050\u0004H\u0007\u001a7\u0010\u0000\u001a\b\u0012\u0004\u0012\u0002H\u00020\u0001\"\u0004\b\u0000\u0010\u0002*\b\u0012\u0004\u0012\u0002H\u00020\u00012\u0012\u0010\u0006\u001a\u000e\u0012\u0004\u0012\u0002H\u0002\u0012\u0004\u0012\u00020\u00070\u0004H\u0007¢\u0006\u0002\b\b\u001a&\u0010\u0000\u001a\b\u0012\u0004\u0012\u0002H\u00020\u0001\"\u0004\b\u0000\u0010\u0002*\b\u0012\u0004\u0012\u0002H\u00020\u00012\u0006\u0010\u0003\u001a\u00020\u0005H\u0007\u001a0\u0010\u0000\u001a\b\u0012\u0004\u0012\u0002H\u00020\u0001\"\u0004\b\u0000\u0010\u0002*\b\u0012\u0004\u0012\u0002H\u00020\u00012\u0006\u0010\u0006\u001a\u00020\u0007H\u0007ø\u0001\u0000¢\u0006\u0004\b\t\u0010\n\u001a7\u0010\u000b\u001a\b\u0012\u0004\u0012\u0002H\u00020\u0001\"\u0004\b\u0000\u0010\u0002*\b\u0012\u0004\u0012\u0002H\u00020\u00012\u0012\u0010\f\u001a\u000e\u0012\u0004\u0012\u0002H\u0002\u0012\u0004\u0012\u00020\u00050\u0004H\u0002¢\u0006\u0002\b\r\u001a\u001a\u0010\u000e\u001a\b\u0012\u0004\u0012\u00020\u00100\u000f*\u00020\u00112\u0006\u0010\u0012\u001a\u00020\u0005H\u0000\u001a&\u0010\u0013\u001a\b\u0012\u0004\u0012\u0002H\u00020\u0001\"\u0004\b\u0000\u0010\u0002*\b\u0012\u0004\u0012\u0002H\u00020\u00012\u0006\u0010\u0014\u001a\u00020\u0005H\u0007\u001a0\u0010\u0013\u001a\b\u0012\u0004\u0012\u0002H\u00020\u0001\"\u0004\b\u0000\u0010\u0002*\b\u0012\u0004\u0012\u0002H\u00020\u00012\u0006\u0010\u0015\u001a\u00020\u0007H\u0007ø\u0001\u0000¢\u0006\u0004\b\u0016\u0010\n\u001a0\u0010\u0006\u001a\b\u0012\u0004\u0012\u0002H\u00020\u0001\"\u0004\b\u0000\u0010\u0002*\b\u0012\u0004\u0012\u0002H\u00020\u00012\u0006\u0010\u0006\u001a\u00020\u0007H\u0007ø\u0001\u0000¢\u0006\u0004\b\u0017\u0010\n\u001a0\u0010\u0018\u001a\b\u0012\u0004\u0012\u0002H\u00020\u0001\"\u0004\b\u0000\u0010\u0002*\b\u0012\u0004\u0012\u0002H\u00020\u00012\u0006\u0010\u0006\u001a\u00020\u0007H\u0002ø\u0001\u0000¢\u0006\u0004\b\u0019\u0010\n\u0082\u0002\u0007\n\u0005\b¡\u001e0\u0001¨\u0006\u001a"}, m3276d2 = {"debounce", "Lkotlinx/coroutines/flow/Flow;", "T", "timeoutMillis", "Lkotlin/Function1;", "", "timeout", "Lkotlin/time/Duration;", "debounceDuration", "debounce-HG0u8IE", "(Lkotlinx/coroutines/flow/Flow;J)Lkotlinx/coroutines/flow/Flow;", "debounceInternal", "timeoutMillisSelector", "debounceInternal$FlowKt__DelayKt", "fixedPeriodTicker", "Lkotlinx/coroutines/channels/ReceiveChannel;", "", "Lkotlinx/coroutines/CoroutineScope;", "delayMillis", "sample", "periodMillis", "period", "sample-HG0u8IE", "timeout-HG0u8IE", "timeoutInternal", "timeoutInternal-HG0u8IE$FlowKt__DelayKt", "kotlinx-coroutines-core"}, m3277k = 5, m3278mv = {1, 9, 0}, m3280xi = 48, m3281xs = "kotlinx/coroutines/flow/FlowKt")
+/* loaded from: classes2.dex */
+final /* synthetic */ class FlowKt__DelayKt {
+    /* JADX WARN: Multi-variable type inference failed */
+    public static final <T> Flow<T> debounce(Flow<? extends T> flow, final long j) {
+        if (j >= 0) {
+            return j == 0 ? flow : debounceInternal$FlowKt__DelayKt(flow, new Function1<T, Long>() { // from class: kotlinx.coroutines.flow.FlowKt__DelayKt.debounce.2
+                /* JADX WARN: 'super' call moved to the top of the method (can break code semantics) */
+                {
+                    super(1);
+                }
+
+                /* JADX WARN: Can't rename method to resolve collision */
+                @Override // kotlin.jvm.functions.Function1
+                /* renamed from: invoke */
+                public final Long invoke2(T t) {
+                    return Long.valueOf(j);
+                }
+
+                /* JADX WARN: Multi-variable type inference failed */
+                @Override // kotlin.jvm.functions.Function1
+                /* renamed from: invoke */
+                public /* bridge */ /* synthetic */ Long invoke2(Object obj) {
+                    return invoke2((C25162<T>) obj);
+                }
+            });
+        }
+        throw new IllegalArgumentException("Debounce timeout should not be negative".toString());
+    }
+
+    public static final <T> Flow<T> debounce(Flow<? extends T> flow, Function1<? super T, Long> function1) {
+        return debounceInternal$FlowKt__DelayKt(flow, function1);
+    }
+
+    /* renamed from: debounce-HG0u8IE, reason: not valid java name */
+    public static final <T> Flow<T> m5337debounceHG0u8IE(Flow<? extends T> flow, long j) {
+        return FlowKt.debounce(flow, DelayKt.m5293toDelayMillisLRDsOJo(j));
+    }
+
+    public static final <T> Flow<T> debounceDuration(Flow<? extends T> flow, final Function1<? super T, Duration> function1) {
+        return debounceInternal$FlowKt__DelayKt(flow, new Function1<T, Long>() { // from class: kotlinx.coroutines.flow.FlowKt__DelayKt.debounce.3
+            /* JADX WARN: 'super' call moved to the top of the method (can break code semantics) */
+            /* JADX WARN: Multi-variable type inference failed */
+            {
+                super(1);
+            }
+
+            /* JADX WARN: Multi-variable type inference failed */
+            @Override // kotlin.jvm.functions.Function1
+            /* renamed from: invoke */
+            public /* bridge */ /* synthetic */ Long invoke2(Object obj) {
+                return invoke2((C25173<T>) obj);
+            }
+
+            /* JADX WARN: Can't rename method to resolve collision */
+            @Override // kotlin.jvm.functions.Function1
+            /* renamed from: invoke */
+            public final Long invoke2(T t) {
+                return Long.valueOf(DelayKt.m5293toDelayMillisLRDsOJo(function1.invoke2(t).getRawValue()));
+            }
+        });
+    }
+
+    private static final <T> Flow<T> debounceInternal$FlowKt__DelayKt(Flow<? extends T> flow, Function1<? super T, Long> function1) {
+        return FlowCoroutineKt.scopedFlow(new FlowKt__DelayKt$debounceInternal$1(function1, flow, null));
+    }
+
+    /* JADX INFO: Add missing generic type declarations: [T] */
+    /* compiled from: Delay.kt */
+    @Metadata(m3275d1 = {"\u0000\u0012\n\u0000\n\u0002\u0010\u0002\n\u0000\n\u0002\u0018\u0002\n\u0000\n\u0002\u0018\u0002\u0010\u0000\u001a\u00020\u0001\"\u0004\b\u0000\u0010\u0002*\u00020\u00032\f\u0010\u0004\u001a\b\u0012\u0004\u0012\u0002H\u00020\u0005H\u008a@"}, m3276d2 = {"<anonymous>", "", "T", "Lkotlinx/coroutines/CoroutineScope;", "downstream", "Lkotlinx/coroutines/flow/FlowCollector;"}, m3277k = 3, m3278mv = {1, 9, 0}, m3280xi = 48)
+    @DebugMetadata(m3296c = "kotlinx.coroutines.flow.FlowKt__DelayKt$sample$2", m3297f = "Delay.kt", m3298i = {0, 0, 0, 0}, m3299l = {415}, m3300m = "invokeSuspend", m3301n = {"downstream", "values", "lastValue", "ticker"}, m3302s = {"L$0", "L$1", "L$2", "L$3"})
+    /* renamed from: kotlinx.coroutines.flow.FlowKt__DelayKt$sample$2 */
+    static final class C25202<T> extends SuspendLambda implements Function3<CoroutineScope, FlowCollector<? super T>, Continuation<? super Unit>, Object> {
+        final /* synthetic */ long $periodMillis;
+        final /* synthetic */ Flow<T> $this_sample;
+        private /* synthetic */ Object L$0;
+        /* synthetic */ Object L$1;
+        Object L$2;
+        Object L$3;
+        int label;
+
+        /* JADX WARN: 'super' call moved to the top of the method (can break code semantics) */
+        /* JADX WARN: Multi-variable type inference failed */
+        C25202(long j, Flow<? extends T> flow, Continuation<? super C25202> continuation) {
+            super(3, continuation);
+            this.$periodMillis = j;
+            this.$this_sample = flow;
+        }
+
+        @Override // kotlin.jvm.functions.Function3
+        public final Object invoke(CoroutineScope coroutineScope, FlowCollector<? super T> flowCollector, Continuation<? super Unit> continuation) {
+            C25202 c25202 = new C25202(this.$periodMillis, this.$this_sample, continuation);
+            c25202.L$0 = coroutineScope;
+            c25202.L$1 = flowCollector;
+            return c25202.invokeSuspend(Unit.INSTANCE);
+        }
+
+        @Override // kotlin.coroutines.jvm.internal.BaseContinuationImpl
+        public final Object invokeSuspend(Object obj) {
+            ReceiveChannel receiveChannel;
+            ReceiveChannel<Unit> receiveChannelFixedPeriodTicker;
+            Ref.ObjectRef objectRef;
+            FlowCollector flowCollector;
+            Object coroutine_suspended = IntrinsicsKt.getCOROUTINE_SUSPENDED();
+            int i = this.label;
+            if (i == 0) {
+                ResultKt.throwOnFailure(obj);
+                CoroutineScope coroutineScope = (CoroutineScope) this.L$0;
+                FlowCollector flowCollector2 = (FlowCollector) this.L$1;
+                ReceiveChannel receiveChannelProduce$default = ProduceKt.produce$default(coroutineScope, null, -1, new FlowKt__DelayKt$sample$2$values$1(this.$this_sample, null), 1, null);
+                Ref.ObjectRef objectRef2 = new Ref.ObjectRef();
+                receiveChannel = receiveChannelProduce$default;
+                receiveChannelFixedPeriodTicker = FlowKt.fixedPeriodTicker(coroutineScope, this.$periodMillis);
+                objectRef = objectRef2;
+                flowCollector = flowCollector2;
+            } else {
+                if (i != 1) {
+                    throw new IllegalStateException("call to 'resume' before 'invoke' with coroutine");
+                }
+                receiveChannelFixedPeriodTicker = (ReceiveChannel) this.L$3;
+                objectRef = (Ref.ObjectRef) this.L$2;
+                receiveChannel = (ReceiveChannel) this.L$1;
+                flowCollector = (FlowCollector) this.L$0;
+                ResultKt.throwOnFailure(obj);
+            }
+            while (objectRef.element != NullSurrogateKt.DONE) {
+                SelectImplementation selectImplementation = new SelectImplementation(get$context());
+                SelectImplementation selectImplementation2 = selectImplementation;
+                selectImplementation2.invoke(receiveChannel.getOnReceiveCatching(), new FlowKt__DelayKt$sample$2$1$1(objectRef, receiveChannelFixedPeriodTicker, null));
+                selectImplementation2.invoke(receiveChannelFixedPeriodTicker.getOnReceive(), new FlowKt__DelayKt$sample$2$1$2(objectRef, flowCollector, null));
+                this.L$0 = flowCollector;
+                this.L$1 = receiveChannel;
+                this.L$2 = objectRef;
+                this.L$3 = receiveChannelFixedPeriodTicker;
+                this.label = 1;
+                if (selectImplementation.doSelect(this) == coroutine_suspended) {
+                    return coroutine_suspended;
+                }
+            }
+            return Unit.INSTANCE;
+        }
+    }
+
+    public static final <T> Flow<T> sample(Flow<? extends T> flow, long j) {
+        if (j <= 0) {
+            throw new IllegalArgumentException("Sample period should be positive".toString());
+        }
+        return FlowCoroutineKt.scopedFlow(new C25202(j, flow, null));
+    }
+
+    /* compiled from: Delay.kt */
+    @Metadata(m3275d1 = {"\u0000\n\n\u0000\n\u0002\u0010\u0002\n\u0002\u0018\u0002\u0010\u0000\u001a\u00020\u0001*\b\u0012\u0004\u0012\u00020\u00010\u0002H\u008a@"}, m3276d2 = {"<anonymous>", "", "Lkotlinx/coroutines/channels/ProducerScope;"}, m3277k = 3, m3278mv = {1, 9, 0}, m3280xi = 48)
+    @DebugMetadata(m3296c = "kotlinx.coroutines.flow.FlowKt__DelayKt$fixedPeriodTicker$1", m3297f = "Delay.kt", m3298i = {0, 1, 2}, m3299l = {307, 309, 310}, m3300m = "invokeSuspend", m3301n = {"$this$produce", "$this$produce", "$this$produce"}, m3302s = {"L$0", "L$0", "L$0"})
+    /* renamed from: kotlinx.coroutines.flow.FlowKt__DelayKt$fixedPeriodTicker$1 */
+    static final class C25191 extends SuspendLambda implements Function2<ProducerScope<? super Unit>, Continuation<? super Unit>, Object> {
+        final /* synthetic */ long $delayMillis;
+        private /* synthetic */ Object L$0;
+        int label;
+
+        /* JADX WARN: 'super' call moved to the top of the method (can break code semantics) */
+        C25191(long j, Continuation<? super C25191> continuation) {
+            super(2, continuation);
+            this.$delayMillis = j;
+        }
+
+        @Override // kotlin.coroutines.jvm.internal.BaseContinuationImpl
+        public final Continuation<Unit> create(Object obj, Continuation<?> continuation) {
+            C25191 c25191 = new C25191(this.$delayMillis, continuation);
+            c25191.L$0 = obj;
+            return c25191;
+        }
+
+        @Override // kotlin.jvm.functions.Function2
+        public final Object invoke(ProducerScope<? super Unit> producerScope, Continuation<? super Unit> continuation) {
+            return ((C25191) create(producerScope, continuation)).invokeSuspend(Unit.INSTANCE);
+        }
+
+        /* JADX WARN: Removed duplicated region for block: B:18:0x0056 A[PHI: r1
+  0x0056: PHI (r1v4 kotlinx.coroutines.channels.ProducerScope) = (r1v3 kotlinx.coroutines.channels.ProducerScope), (r1v8 kotlinx.coroutines.channels.ProducerScope) binds: [B:16:0x0053, B:10:0x001a] A[DONT_GENERATE, DONT_INLINE]] */
+        /* JADX WARN: Unsupported multi-entry loop pattern (BACK_EDGE: B:19:0x0063 -> B:15:0x0042). Please report as a decompilation issue!!! */
+        @Override // kotlin.coroutines.jvm.internal.BaseContinuationImpl
+        /*
+            Code decompiled incorrectly, please refer to instructions dump.
+        */
+        public final Object invokeSuspend(Object obj) {
+            ProducerScope producerScope;
+            Object coroutine_suspended = IntrinsicsKt.getCOROUTINE_SUSPENDED();
+            int i = this.label;
+            if (i == 0) {
+                ResultKt.throwOnFailure(obj);
+                producerScope = (ProducerScope) this.L$0;
+                this.L$0 = producerScope;
+                this.label = 1;
+                if (DelayKt.delay(this.$delayMillis, this) != coroutine_suspended) {
+                }
+                return coroutine_suspended;
+            }
+            if (i != 1) {
+                if (i == 2) {
+                    producerScope = (ProducerScope) this.L$0;
+                    ResultKt.throwOnFailure(obj);
+                    this.L$0 = producerScope;
+                    this.label = 3;
+                    if (DelayKt.delay(this.$delayMillis, this) != coroutine_suspended) {
+                    }
+                    return coroutine_suspended;
+                }
+                if (i != 3) {
+                    throw new IllegalStateException("call to 'resume' before 'invoke' with coroutine");
+                }
+            }
+            producerScope = (ProducerScope) this.L$0;
+            ResultKt.throwOnFailure(obj);
+            this.L$0 = producerScope;
+            this.label = 2;
+            if (producerScope.getChannel().send(Unit.INSTANCE, this) != coroutine_suspended) {
+                this.L$0 = producerScope;
+                this.label = 3;
+                if (DelayKt.delay(this.$delayMillis, this) != coroutine_suspended) {
+                    this.L$0 = producerScope;
+                    this.label = 2;
+                    if (producerScope.getChannel().send(Unit.INSTANCE, this) != coroutine_suspended) {
+                    }
+                }
+            }
+            return coroutine_suspended;
+        }
+    }
+
+    public static final ReceiveChannel<Unit> fixedPeriodTicker(CoroutineScope coroutineScope, long j) {
+        return ProduceKt.produce$default(coroutineScope, null, 0, new C25191(j, null), 1, null);
+    }
+
+    /* renamed from: sample-HG0u8IE, reason: not valid java name */
+    public static final <T> Flow<T> m5338sampleHG0u8IE(Flow<? extends T> flow, long j) {
+        return FlowKt.sample(flow, DelayKt.m5293toDelayMillisLRDsOJo(j));
+    }
+
+    /* renamed from: timeout-HG0u8IE, reason: not valid java name */
+    public static final <T> Flow<T> m5339timeoutHG0u8IE(Flow<? extends T> flow, long j) {
+        return m5340timeoutInternalHG0u8IE$FlowKt__DelayKt(flow, j);
+    }
+
+    /* renamed from: timeoutInternal-HG0u8IE$FlowKt__DelayKt, reason: not valid java name */
+    private static final <T> Flow<T> m5340timeoutInternalHG0u8IE$FlowKt__DelayKt(Flow<? extends T> flow, long j) {
+        return FlowCoroutineKt.scopedFlow(new FlowKt__DelayKt$timeoutInternal$1(j, flow, null));
+    }
+}

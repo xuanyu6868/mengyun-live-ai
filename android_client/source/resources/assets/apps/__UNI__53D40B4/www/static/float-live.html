@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: transparent; font-family: -apple-system, "PingFang SC", sans-serif; }
+
+.float-panel {
+  width: 100%;
+  height: 100%;
+  background: #0D1220;
+  border: 1px solid rgba(45, 232, 200, 0.4);
+  border-radius: 16px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.float-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  background: linear-gradient(90deg, rgba(45, 232, 200, 0.25), rgba(200, 255, 61, 0.06));
+  border-bottom: 1px solid rgba(45, 232, 200, 0.25);
+}
+.float-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+}
+.float-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ef4444;
+  box-shadow: 0 0 8px #ef4444;
+  animation: blink 1.2s ease-in-out infinite;
+}
+@keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+.float-collapse {
+  width: 26px; height: 26px;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 50%;
+  color: #fff; font-size: 16px;
+  cursor: pointer;
+}
+
+.float-row {
+  display: flex;
+  padding: 10px 8px 2px;
+}
+.float-stat {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0 4px;
+}
+.float-stat-val {
+  font-size: 13px;
+  font-weight: 800;
+  color: #fff;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.float-stat-label {
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.5);
+  margin-top: 2px;
+  white-space: nowrap;
+}
+
+.float-platform-row {
+  display: flex;
+  gap: 6px;
+  padding: 8px 14px 4px;
+}
+.float-platform-item {
+  flex: 1;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px;
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 11px;
+  cursor: pointer;
+}
+.float-platform-item.active {
+  background: rgba(45, 232, 200, 0.2);
+  border-color: rgba(45, 232, 200, 0.6);
+  color: #2DE8C8;
+  font-weight: 600;
+}
+
+.float-liveid-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+}
+.float-status-label {
+  color: rgba(255, 255, 255, 0.55);
+  width: 72px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-size: 11px;
+}
+.float-liveid-input {
+  flex: 1;
+  height: 32px;
+  box-sizing: border-box;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 8px;
+  color: #fff;
+  font-size: 12px;
+  padding: 0 10px;
+  outline: none;
+}
+.float-paste-btn {
+  min-width: 44px;
+  height: 32px;
+  padding: 0 8px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(45, 232, 200, 0.2);
+  border: 1px solid rgba(45, 232, 200, 0.5);
+  border-radius: 8px;
+  color: #2DE8C8;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.float-status-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  font-size: 12px;
+}
+.float-switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.float-switch-label {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.4);
+  min-width: 40px;
+}
+.float-switch.on .float-switch-label { color: #22c55e; }
+.float-switch.busy .float-switch-label { color: #facc15; }
+.float-switch-track {
+  position: relative;
+  width: 38px;
+  height: 20px;
+  background: rgba(255, 255, 255, 0.15);
+  border-radius: 999px;
+  transition: background 0.2s ease;
+}
+.float-switch.on .float-switch-track { background: #22c55e; }
+.float-switch.busy .float-switch-track { background: #facc15; }
+.float-switch-thumb {
+  position: absolute;
+  top: 2px; left: 2px;
+  width: 16px; height: 16px;
+  background: #fff;
+  border-radius: 50%;
+  transition: transform 0.2s ease;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+}
+.float-switch.on .float-switch-thumb,
+.float-switch.busy .float-switch-thumb { transform: translateX(18px); }
+
+.float-close-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: calc(100% - 24px);
+  margin: 10px 12px 12px;
+  height: 36px;
+  background: linear-gradient(135deg, #ef4444, #b91c1c);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 10px;
+  cursor: pointer;
+  border: none;
+}
+.float-close-btn:active { transform: scale(0.97); }
+
+.waiting-overlay {
+  position: absolute;
+  inset: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: rgba(13, 18, 32, 0.95);
+  border-radius: 16px;
+  z-index: 10;
+}
+.waiting-overlay.show { display: flex; }
+.float-waiting {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+}
+.float-waiting-spinner {
+  width: 18px; height: 18px;
+  border: 2px solid rgba(34, 197, 94, 0.3);
+  border-top-color: #22c55e;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+.float-waiting-text {
+  color: #22c55e;
+  font-size: 13px;
+  font-weight: 600;
+}
+</style>
+</head>
+<body>
+<div class="float-panel" id="floatPanel">
+  <!-- 等待话术生成中 -->
+  <div class="waiting-overlay" id="waitingOverlay">
+    <div class="float-waiting">
+      <div class="float-waiting-spinner"></div>
+      <div class="float-waiting-text" id="waitingText">首次生成话术时间较长，请等待...</div>
+    </div>
+  </div>
+
+  <!-- 展开模式内容 -->
+  <div id="expandedContent">
+    <div class="float-header">
+      <div class="float-title">
+        <div class="float-live-dot"></div>
+        <span>AI直播中</span>
+      </div>
+      <div class="float-collapse" id="collapseBtn">—</div>
+    </div>
+
+    <div class="float-row">
+      <div class="float-stat">
+        <span class="float-stat-val" id="stat-time">0小时0分</span>
+        <span class="float-stat-label">已播时长</span>
+      </div>
+      <div class="float-stat">
+        <span class="float-stat-val" id="stat-online">0</span>
+        <span class="float-stat-label">在线人数</span>
+      </div>
+      <div class="float-stat">
+        <span class="float-stat-val" id="stat-total">0</span>
+        <span class="float-stat-label">累计人数</span>
+      </div>
+      <div class="float-stat">
+        <span class="float-stat-val" id="stat-danmu">0</span>
+        <span class="float-stat-label">弹幕数量</span>
+      </div>
+    </div>
+
+    <div class="float-platform-row">
+      <div class="float-platform-item active" data-platform="douyin">抖音</div>
+      <div class="float-platform-item" data-platform="kuaishou">快手</div>
+      <div class="float-platform-item" data-platform="xiaohongshu">小红书</div>
+      <div class="float-platform-item" data-platform="taobao">淘宝</div>
+      <div class="float-platform-item" data-platform="video">视频号</div>
+    </div>
+
+    <div class="float-liveid-row">
+      <span class="float-status-label">直播间地址</span>
+      <input class="float-liveid-input" id="liveIdInput" placeholder="粘贴抖音分享链接" />
+      <div class="float-paste-btn" id="pasteBtn">粘贴</div>
+    </div>
+
+    <div class="float-status-row">
+      <span class="float-status-label">弹幕连接</span>
+      <div class="float-switch" id="danmuSwitch">
+        <div class="float-switch-track"><div class="float-switch-thumb"></div></div>
+        <span class="float-switch-label" id="danmuLabel">未连接</span>
+      </div>
+    </div>
+
+    <button class="float-close-btn" id="closeBtn">
+      <span style="font-size:14px;">■</span>
+      <span>关闭直播</span>
+    </button>
+  </div>
+
+  <!-- 缩小模式内容 -->
+  <div id="minimizedContent" style="display:none; width:100%; height:100%; align-items:center; justify-content:center; flex-direction:column; gap:4px;">
+    <div class="float-live-dot" style="width:10px;height:10px;"></div>
+    <span style="color:#fff; font-size:10px; font-weight:600;">直播中</span>
+  </div>
+</div>
+
+<script>
+// ===== 暴露给 App 调用的方法 =====
+window.updateStats = function(time, online, total, danmu) {
+  document.getElementById('stat-time').textContent = time || '0小时0分';
+  document.getElementById('stat-online').textContent = (online != null) ? online : 0;
+  document.getElementById('stat-total').textContent = (total != null) ? total : 0;
+  document.getElementById('stat-danmu').textContent = (danmu != null) ? danmu : 0;
+};
+
+window.setDanmuStatus = function(status) {
+  const sw = document.getElementById('danmuSwitch');
+  const label = document.getElementById('danmuLabel');
+  sw.className = 'float-switch';
+  if (status === 'connected') {
+    sw.classList.add('on');
+    label.textContent = '已连接';
+  } else if (status === 'connecting') {
+    sw.classList.add('busy');
+    label.textContent = '连接中...';
+  } else {
+    label.textContent = '未连接';
+  }
+};
+
+window.showWaiting = function(show, text) {
+  const overlay = document.getElementById('waitingOverlay');
+  if (text) document.getElementById('waitingText').textContent = text;
+  overlay.classList.toggle('show', !!show);
+};
+
+window.setLiveId = function(id) {
+  document.getElementById('liveIdInput').value = id || '';
+};
+
+// 缩小/展开模式切换
+window.setMinimized = function(minimized) {
+  document.getElementById('expandedContent').style.display = minimized ? 'none' : 'block';
+  document.getElementById('minimizedContent').style.display = minimized ? 'flex' : 'none';
+};
+
+// ===== 悬浮窗 → App 通信 =====
+// 通过 document.title 传递消息（App 端轮询 getTitle，无需 ValueCallback）
+window.__appMessages = [];
+function sendToApp(action, data) {
+  window.__appMessages.push({ action: action, data: data || {} });
+  try { document.title = JSON.stringify(window.__appMessages); } catch(e) {}
+}
+
+// 缩小按钮
+document.getElementById('collapseBtn').addEventListener('click', function() {
+  sendToApp('minimize');
+});
+
+// 点击缩小模式 → 展开
+document.getElementById('minimizedContent').addEventListener('click', function() {
+  sendToApp('expand');
+});
+
+// 平台选择
+document.querySelectorAll('.float-platform-item').forEach(function(item) {
+  item.addEventListener('click', function() {
+    document.querySelectorAll('.float-platform-item').forEach(function(i) { i.classList.remove('active'); });
+    item.classList.add('active');
+    const platform = item.getAttribute('data-platform');
+    if (platform !== 'douyin') {
+      // 仅抖音可用，其他提示开发中
+      return;
+    }
+  });
+});
+
+// 直播间地址输入
+var liveIdInput = document.getElementById('liveIdInput');
+liveIdInput.addEventListener('input', function(e) {
+  sendToApp('setLiveId', { value: e.target.value });
+});
+liveIdInput.addEventListener('focus', function() {
+  sendToApp('focusInput');
+});
+liveIdInput.addEventListener('blur', function() {
+  sendToApp('blurInput');
+});
+
+// 粘贴按钮
+document.getElementById('pasteBtn').addEventListener('click', function() {
+  sendToApp('paste');
+});
+
+// 弹幕开关
+document.getElementById('danmuSwitch').addEventListener('click', function() {
+  sendToApp('toggleDanmu');
+});
+
+// 关闭直播
+document.getElementById('closeBtn').addEventListener('click', function() {
+  sendToApp('close');
+});
+</script>
+</body>
+</html>

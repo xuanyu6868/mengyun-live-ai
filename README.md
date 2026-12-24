@@ -115,4 +115,3 @@ python mengyun_rebuild.py --selftest
 
 界面文件(UI/*.ui)来自原项目, 遵循 MIT License。
 
-> 注：`android_client/source/`（反编译整理的参考源码）体积较大且仅作内部研究，已单独放在私有仓库 [mengyun-dianlan-apk-source](https://github.com/xuanyu6868/mengyun-dianlan-apk-source)，不包含在本公开仓库中。

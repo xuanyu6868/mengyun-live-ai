@@ -1,0 +1,349 @@
+{
+  "source": "C:\\Users\\Administrator\\WorkBuddy\\2026-12-24-12-31-44\\apk_analysis\\business\\app-service.pretty.js",
+  "size_bytes": 1216252,
+  "line_count": 31411,
+  "api_endpoints": {
+    "/api/Business1/delete_data": [
+      {
+        "line": 24664,
+        "source": "\"/api/Business1/delete_data\","
+      }
+    ],
+    "/api/Business1/live_voice_clone_list": [
+      {
+        "line": 21849,
+        "source": "\"/api/Business1/live_voice_clone_list\","
+      }
+    ],
+    "/api/Business1/sinitiate": [
+      {
+        "line": 24583,
+        "source": "\"/api/Business1/sinitiate\","
+      }
+    ],
+    "/api/Business2/index": [
+      {
+        "line": 17196,
+        "source": "\"/api/Business2/index\","
+      }
+    ],
+    "/api/Business3/create_huashu": [
+      {
+        "line": 1951,
+        "source": "const t = `${I}/api/Business3/create_huashu`,"
+      }
+    ],
+    "/api/Business4/index": [
+      {
+        "line": 1948,
+        "source": "return R(\"/api/Business4/index\", { km: e }, { raw: !0 });"
+      }
+    ],
+    "/api/Business5/index": [
+      {
+        "line": 20890,
+        "source": "return R(\"/api/Business5/index\", { km: e }, { raw: !0 });"
+      }
+    ],
+    "/api/Index/yhmx": [
+      {
+        "line": 26633,
+        "source": "const t = await B(\"/api/Index/yhmx\", { raw: !0 });"
+      }
+    ],
+    "/api/Login/in": [
+      {
+        "line": 1666,
+        "source": "\"/api/Login/in\","
+      }
+    ],
+    "/api/Login/zc": [
+      {
+        "line": 1774,
+        "source": "\"/api/Login/zc\","
+      }
+    ],
+    "/api/Update/upload": [
+      {
+        "line": 25459,
+        "source": "url: `${I}/api/Update/upload`,"
+      }
+    ],
+    "/api/che1/recognize": [
+      {
+        "line": 25547,
+        "source": "o = await B(\"/api/che1/recognize\", {"
+      }
+    ],
+    "/api/login/user": [
+      {
+        "line": 1710,
+        "source": "const e = await B(\"/api/login/user\", { raw: !0 }),"
+      },
+      {
+        "line": 1721,
+        "source": "\"[Auth] /api/login/user 原始返回:\","
+      }
+    ],
+    "/api/project/add": [
+      {
+        "line": 22533,
+        "source": "return R(\"/api/project/add\", e, t);"
+      }
+    ],
+    "/api/project/delete": [
+      {
+        "line": 20845,
+        "source": "\"/api/project/delete\","
+      }
+    ],
+    "/api/project/find_list": [
+      {
+        "line": 1945,
+        "source": "return R(\"/api/project/find_list\", { task_id: e }, { raw: !0 });"
+      }
+    ],
+    "/api/project/lists": [
+      {
+        "line": 20793,
+        "source": "const e = await R(\"/api/project/lists\", {}, { raw: !0 });"
+      }
+    ],
+    "/api/project/restart": [
+      {
+        "line": 22516,
+        "source": "return R(\"/api/project/restart\", e, {"
+      }
+    ],
+    "/api/sv.liveTask/submitTaskRecord": [
+      {
+        "line": 13456,
+        "source": "? \"https://max.30k.cc/api/sv.liveTask/submitTaskRecord\""
+      }
+    ]
+  },
+  "urls": {
+    "https://github.com/nodeca/pako": [
+      {
+        "line": 2213,
+        "source": "/*! pako 2.1.0 https://github.com/nodeca/pako @license (MIT AND Zlib) */ (function ("
+      }
+    ],
+    "https://live.douyin.com": [
+      {
+        "line": 13122,
+        "source": "const we = \"https://live.douyin.com\","
+      }
+    ],
+    "https://max.30k.cc/api/sv.liveTask/submitTaskRecord": [
+      {
+        "line": 13456,
+        "source": "? \"https://max.30k.cc/api/sv.liveTask/submitTaskRecord\""
+      }
+    ],
+    "https://tongji-collector.dcloud.net.cn": [
+      {
+        "line": 28696,
+        "source": "Mi = \"https://tongji-collector.dcloud.net.cn\","
+      }
+    ],
+    "https://tongji.dcloud.io/uni/stat": [
+      {
+        "line": 29273,
+        "source": ": \"https://tongji.dcloud.io/uni/stat\","
+      }
+    ],
+    "https://tongji.dcloud.io/uni/stat.gif": [
+      {
+        "line": 28694,
+        "source": "$i = \"https://tongji.dcloud.io/uni/stat.gif\","
+      }
+    ],
+    "https://wurenzhibo.30k.cc": [
+      {
+        "line": 1501,
+        "source": "I = \"https://wurenzhibo.30k.cc\","
+      },
+      {
+        "line": 24534,
+        "source": "i = `/static/audio-picker.html?token=${encodeURIComponent(o)}&base=${encodeURIComponent(\"https://wurenzhibo.30k.cc\")}`,"
+      }
+    ],
+    "wss://$": [
+      {
+        "line": 13883,
+        "source": "a = `wss://${o}${ke}?${s}&signature=${encodeURIComponent(r)}`;"
+      }
+    ],
+    "wss://wurenzhibo.30k.cc/ws": [
+      {
+        "line": 1502,
+        "source": "A = \"wss://wurenzhibo.30k.cc/ws\","
+      }
+    ]
+  },
+  "storage_keys": {
+    "applive_errors": [
+      {
+        "line": 31381,
+        "source": "const r = (uni.getStorageSync(\"applive_errors\") || \"\")"
+      },
+      {
+        "line": 31385,
+        "source": "uni.setStorageSync(\"applive_errors\", r.join(\"\\n---\\n\")),"
+      }
+    ],
+    "applive_live_id": [
+      {
+        "line": 18458,
+        "source": "uni.setStorageSync(\"applive_live_id\", t);"
+      },
+      {
+        "line": 18464,
+        "source": "const e = uni.getStorageSync(\"applive_live_id\");"
+      }
+    ],
+    "savedAccount": [
+      {
+        "line": 20290,
+        "source": "const e = uni.getStorageSync(\"savedAccount\");"
+      },
+      {
+        "line": 20361,
+        "source": "(e && uni.removeStorageSync(\"savedAccount\"),"
+      },
+      {
+        "line": 20382,
+        "source": ": uni.removeStorageSync(\"savedAccount\")),"
+      }
+    ]
+  },
+  "pages": [
+    "home",
+    "login",
+    "live",
+    "profile",
+    "live-detail",
+    "voice-clone",
+    "script",
+    "zhiliu",
+    "zhiliu-result",
+    "coin-log",
+    "debug-log",
+    "tutorial"
+  ],
+  "evidence": {
+    "business_base_url": [
+      {
+        "line": 1501,
+        "source": "I = \"https://wurenzhibo.30k.cc\","
+      }
+    ],
+    "business_websocket": [
+      {
+        "line": 1502,
+        "source": "A = \"wss://wurenzhibo.30k.cc/ws\","
+      }
+    ],
+    "comment_submission_url": [
+      {
+        "line": 13456,
+        "source": "? \"https://max.30k.cc/api/sv.liveTask/submitTaskRecord\""
+      }
+    ],
+    "dynamic_javascript": [
+      {
+        "line": 13064,
+        "source": "return new Function("
+      }
+    ],
+    "local_douyin_a_bogus": [
+      {
+        "line": 13094,
+        "source": "me(\"static/douyin/a_bogus.js\"),"
+      }
+    ],
+    "local_douyin_signer": [
+      {
+        "line": 13093,
+        "source": "me(\"static/douyin/sign.js\"),"
+      }
+    ],
+    "log_buffer": [
+      {
+        "line": 26841,
+        "source": "Zt.length > 500 && Zt.shift());"
+      }
+    ],
+    "log_clipboard_export": [
+      {
+        "line": 26910,
+        "source": "\"诊断日志（\" + e.toDisplayString(n.value.length) + \"条）\","
+      }
+    ],
+    "plaintext_password_storage": [
+      {
+        "line": 20290,
+        "source": "const e = uni.getStorageSync(\"savedAccount\");"
+      },
+      {
+        "line": 20361,
+        "source": "(e && uni.removeStorageSync(\"savedAccount\"),"
+      },
+      {
+        "line": 20376,
+        "source": "\"savedAccount\","
+      },
+      {
+        "line": 20382,
+        "source": ": uni.removeStorageSync(\"savedAccount\")),"
+      }
+    ],
+    "raw_cookie_logging": [
+      {
+        "line": 13570,
+        "source": "this.jar.cookieString(),"
+      },
+      {
+        "line": 13579,
+        "source": "const o = this.jar.cookieString();"
+      },
+      {
+        "line": 13621,
+        "source": "this.jar.cookieString(),"
+      },
+      {
+        "line": 13913,
+        "source": "const e = this.jar.cookieString();"
+      },
+      {
+        "line": 14723,
+        "source": "l = this.jar.cookieString();"
+      }
+    ],
+    "raw_user_logging": [
+      {
+        "line": 1721,
+        "source": "\"[Auth] /api/login/user 原始返回:\","
+      }
+    ],
+    "token_storage": [
+      {
+        "line": 1503,
+        "source": "O = \"applive_token\";"
+      }
+    ],
+    "user_storage": [
+      {
+        "line": 1647,
+        "source": "const t = \"applive_auth\","
+      }
+    ]
+  },
+  "summary": {
+    "unique_api_endpoints": 19,
+    "unique_urls": 9,
+    "unique_storage_keys": 3,
+    "pages": 12
+  }
+}

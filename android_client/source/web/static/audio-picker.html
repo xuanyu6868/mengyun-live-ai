@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>选择音频</title>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      background: linear-gradient(180deg, #16202E 0%, #1A1A2E 15%, #0D1220 30%, #080C18 50%, #060810 75%, #000000 100%);
+      color: #fff;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      min-height: 100vh;
+      padding: calc(env(safe-area-inset-top) + 24px) 20px calc(env(safe-area-inset-bottom) + 24px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    .title {
+      color: #2DE8C8;
+      font-size: 19px;
+      font-weight: 700;
+      margin-bottom: 12px;
+      background: linear-gradient(90deg, #C8FF3D 0%, #2DE8C8 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+    .sub {
+      color: rgba(255,255,255,0.5);
+      font-size: 12px;
+      margin-bottom: 32px;
+    }
+    .pick-zone {
+      width: 100%;
+      max-width: 360px;
+      padding: 36px 20px;
+      border: 2px dashed rgba(45, 232, 200, 0.45);
+      border-radius: 18px;
+      background: rgba(45, 232, 200, 0.06);
+      text-align: center;
+      transition: all 0.15s ease;
+    }
+    .pick-zone:active { transform: scale(0.99); border-color: rgba(45, 232, 200, 0.7); }
+    .pick-icon {
+      font-size: 46px;
+      color: #2DE8C8;
+      margin-bottom: 10px;
+      line-height: 1;
+    }
+    .pick-tip {
+      color: rgba(255,255,255,0.65);
+      font-size: 13px;
+      margin-bottom: 14px;
+    }
+    .pick-btn {
+      display: inline-block;
+      padding: 9px 28px;
+      border-radius: 999px;
+      background: transparent;
+      border: 1px solid #2DE8C8;
+      color: #2DE8C8;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .filename {
+      margin-top: 18px;
+      color: #2DE8C8;
+      font-size: 14px;
+      font-weight: 600;
+      word-break: break-all;
+      text-align: center;
+    }
+    .status {
+      margin-top: 10px;
+      color: rgba(255,255,255,0.55);
+      font-size: 13px;
+      text-align: center;
+    }
+    .status.err { color: #ff4d6d; }
+    .status.ok { color: #2DE8C8; }
+    input[type=file] { display: none; }
+    .cancel-btn {
+      margin-top: 24px;
+      padding: 12px 32px;
+      border-radius: 999px;
+      background: rgba(255,255,255,0.06);
+      color: rgba(255,255,255,0.7);
+      font-size: 14px;
+      font-weight: 600;
+      border: 1px solid rgba(255,255,255,0.12);
+    }
+    .spinner {
+      width: 22px;
+      height: 22px;
+      border: 2px solid rgba(45, 232, 200, 0.25);
+      border-top-color: #2DE8C8;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+      margin: 16px auto 0;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+  <div class="title">选择 MP3 音频文件</div>
+  <div class="sub">仅支持 mp3 / m4a / wav / aac 等音频格式</div>
+
+  <div class="pick-zone" id="pickZone">
+    <div class="pick-icon">🎵</div>
+    <div class="pick-tip">点击下方按钮，从系统文件管理器选择音频</div>
+    <div class="pick-btn">选择音频文件</div>
+  </div>
+
+  <div class="filename" id="filename"></div>
+  <div class="status" id="status"></div>
+
+  <div class="cancel-btn" id="cancelBtn">取消</div>
+
+  <input type="file" id="fileInput" accept="audio/mpeg,audio/mp3,audio/x-mpeg,audio/wav,audio/x-wav,audio/m4a,audio/x-m4a,audio/aac,audio/x-aac,audio/ogg,audio/*,.mp3,.m4a,.wav,.aac,.ogg">
+
+  <script>
+    var urlParams = new URLSearchParams(location.search);
+    var token = urlParams.get('token') || '';
+    var baseUrl = urlParams.get('base') || '';
+    var fileInput = document.getElementById('fileInput');
+    var pickZone = document.getElementById('pickZone');
+    var filenameEl = document.getElementById('filename');
+    var statusEl = document.getElementById('status');
+
+    function pickFromGallery() { fileInput.click(); }
+    pickZone.addEventListener('click', pickFromGallery);
+    document.getElementById('cancelBtn').addEventListener('click', function() {
+      location.href = 'http://__cancel__/';
+    });
+
+    fileInput.addEventListener('change', async function(e) {
+      var file = e.target.files && e.target.files[0];
+      if (!file) return;
+
+      // 校验音频类型
+      var name = file.name || '';
+      var okExt = /\.(mp3|m4a|wav|aac|ogg|flac|opus|amr|wma)$/i.test(name);
+      var okType = /^audio\//i.test(file.type || '');
+      if (!okExt && !okType) {
+        statusEl.className = 'status err';
+        statusEl.textContent = '请选择音频文件（mp3/m4a/wav/aac 等）';
+        fileInput.value = '';
+        return;
+      }
+
+      filenameEl.textContent = '已选择: ' + name;
+      statusEl.className = 'status';
+      statusEl.innerHTML = '上传中...<div class="spinner"></div>';
+
+      try {
+        var formData = new FormData();
+        formData.append('file', file);
+
+        var headers = {};
+        if (token) headers['token'] = token;
+
+        var res = await fetch(baseUrl + '/api/Update/upload', {
+          method: 'POST',
+          body: formData,
+          headers: headers
+        });
+
+        if (!res.ok) throw new Error('上传失败 (HTTP ' + res.status + ')');
+        var data = await res.json();
+        if (data.code !== 0 && data.code !== 1) {
+          throw new Error(data.msg || '上传失败');
+        }
+
+        var d = data.data || {};
+        var mp3url = d.url || d.file_url || d.path || (typeof data.data === 'string' ? data.data : '');
+        if (!mp3url) throw new Error('未获取到文件地址');
+
+        statusEl.className = 'status ok';
+        statusEl.textContent = '上传成功 ✓';
+
+        var payload = { url: mp3url, filename: name };
+        // 用 fake URL 触发 plus.webview.overrideUrlLoading 回调传值
+        setTimeout(function() {
+          location.href = 'http://__picked__/?data=' + encodeURIComponent(JSON.stringify(payload));
+        }, 400);
+      } catch (err) {
+        statusEl.className = 'status err';
+        statusEl.textContent = err.message || '上传失败';
+        fileInput.value = '';
+      }
+    });
+  </script>
+</body>
+</html>
