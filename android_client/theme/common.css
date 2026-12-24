@@ -72,3 +72,31 @@
 .dl-root .dl-note{display:block;color:#b9ceed;line-height:1.5;font-size:13px;flex:1;overflow-wrap:anywhere}
 .dl-root .dl-button{display:flex;align-items:center;justify-content:center;min-width:40px;min-height:42px;color:#8edbff;background:#17335a;border-radius:12px;padding:0 10px;box-sizing:border-box;font-size:14px}
 .dl-root .dl-button:active{background:#21538f}
+
+/* Shared surfaces and controls for the broadcast studio. */
+.dl-root.dl-root {
+ --bg-page:#090e16;--bg-primary:#090e16;--bg-card:#151e2a;--bg-secondary:#0d1420;
+ --text-primary:#f3f7ff;--text-secondary:#b4c4d9;--text-muted:#97a9bf;
+ --dl-card:linear-gradient(124deg,#192331,#121a26);
+ --dl-hero:radial-gradient(ellipse 105% 120% at 0 0,#143d3e,transparent),radial-gradient(ellipse at 100% 100%,#242849,transparent),#101e2a;
+ --dl-line:1px solid #253140;--dl-accent:linear-gradient(106deg,#73f6ce,#38e3d6);
+ background:radial-gradient(ellipse 110% 375px at 8% -70px,#133437,transparent 75%),#090e16;
+ min-height:100vh;font-family:system-ui,sans-serif;line-height:1.5;
+}
+.dl-root .page-header,.dl-root .hero-nav,.dl-root .voice-header,.dl-root .tutorial-header,.dl-root .log-header{
+ background:#0c151f;border-bottom:1px solid #ffffff0d;box-shadow:none;
+}
+.dl-root .header-title,.dl-root .page-title,.dl-root .voice-title,.dl-root .hero-title,.dl-root .live-title,.dl-root .tutorial-title{font-weight:660;font-size:18px;letter-spacing:.3px;color:#eff5ff}
+.dl-root .header-back,.dl-root .back-btn,.dl-root .hero-back{display:flex;align-items:center;justify-content:center}
+.dl-root .back-arrow,.dl-root .back-icon{width:11px;height:11px;border-color:#e1edff}
+.dl-root .dl-button{background:#153536;color:#69f3d0;border:1px solid #24504e;min-height:44px;font-size:14px}
+.dl-root .dl-panel{background:#111b28;border:1px solid #283546;border-radius:16px;color:#e3f2ff}
+.dl-root .dl-title{font-size:16px;letter-spacing:.2px}
+.dl-root .form-card,.dl-root .glass-card,.dl-root .room-card,.dl-root .voice-card,.dl-root .result-section,.dl-root .coin-log-item{
+ background:var(--dl-card);border:var(--dl-line);border-radius:18px;box-shadow:none;
+}
+.dl-root .voice-picker,.dl-root .voice-input,.dl-root .basic-textarea,.dl-root .input-wrap,.dl-root .form-input,.dl-root .form-textarea,.dl-root .voice-textarea,.dl-root .adv-textarea,.dl-root .ban-textarea{background:#0b121e;border:1px solid #304054;border-radius:12px}
+.dl-root .dl-button:active,.dl-root .menu-row:active,.dl-root .voice-picker:active{opacity:.7}
+.dl-root .adv-dialog,.dl-root .qr-dialog,.dl-root .del-dialog,.dl-root .ex-dialog{border-radius:21px;border:1px solid #344154;background:#151d29}
+.dl-root .adv-backdrop,.dl-root .del-backdrop,.dl-root .qr-backdrop{background:#020610bd}
+.dl-root .adv-btn-cancel,.dl-root .del-btn-cancel,.dl-root .qr-btn-cancel{background:#263144;color:#e8effb;border:none}

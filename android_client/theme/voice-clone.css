@@ -37,3 +37,14 @@
 .voice-clone .voice-card {flex-wrap:wrap;gap:8px}
 .voice-clone .voice-main {min-width:100%;overflow-wrap:anywhere}
 .voice-clone .upload-tip:after {content:" · 3 至 10 秒"}
+.voice-clone .voice-header + .form-section{padding:16px;background:url("theme:orb") right 9px top -1px/86px auto no-repeat,var(--dl-hero)}
+.voice-clone .voice-header + .form-section:before{content:"创建专属音色";font:650 19px/1.45 system-ui;letter-spacing:.2px;color:#f3fbff;margin:10px 0 23px}
+.voice-clone .form-tip{line-height:1.8}
+.voice-clone .voice-textarea{font-size:15px;padding:13px}
+.voice-clone .upload-area{background:linear-gradient(115deg,#11272c,#151e31);padding:16px;border:1px dashed #3d756e}
+.voice-clone .btn-upload{background:#173c3c;height:40px;padding:0 20px}
+.voice-clone .voice-card{padding:15px;margin-bottom:10px;gap:10px}
+.voice-clone .voice-status{border-radius:12px;color:#a2b8d6}
+.voice-clone .status-text{font-size:12px}
+.voice-clone .voice-name{font-weight:630;font-size:17px}
+.voice-clone .list-title{font-size:18px}

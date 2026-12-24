@@ -141,6 +141,8 @@ def build_unsigned_client(source: Path, unsigned: Path, server: str) -> dict[str
     counts = {"http": 0, "websocket": 0, "submit": 0, "create_button_fix": 0, "diagnostic_log": 0, "float_ui_fix": 0}
     with zipfile.ZipFile(source, "r") as src, zipfile.ZipFile(unsigned, "w", allowZip64=True) as dst:
         dianlan_theme.check_inputs(src)
+        if dianlan_theme.CONSOLE_CSS in src.namelist():
+            raise ValueError("请使用未改动的基础包")
         for info in src.infolist():
             if signature_entry(info.filename):
                 continue
@@ -181,9 +183,10 @@ def build_unsigned_client(source: Path, unsigned: Path, server: str) -> dict[str
             elif info.filename in dianlan_theme.TARGETS:
                 data = dianlan_theme.themed_asset(info.filename, data)
             dst.writestr(copy_info(info), data)
+        dst.writestr(dianlan_theme.CONSOLE_CSS, dianlan_theme.console_css(), compress_type=zipfile.ZIP_DEFLATED)
     if counts["http"] == 0:
         raise FileNotFoundError(f"APK 中缺少 {BUSINESS_JS}")
-    counts["theme"] = len(dianlan_theme.TARGETS)
+    counts["theme"] = len(dianlan_theme.CSS_PATHS) + len(dianlan_theme.HTML_PATHS) + 1
     return counts
 
 
@@ -289,7 +292,7 @@ def main() -> None:
             raise RuntimeError("最终 APK 中未找到创建直播任务按钮修复代码")
         if LOG_FUNCTION_FIXED not in final_js:
             raise RuntimeError("最终 APK 中未找到客户端诊断日志转发代码")
-        for marker in ("dlVoiceActions(", "dlDiagnostics(", "dlEnqueue(W,e)", "local/default-voice", "local/library"):
+        for marker in ('__definePage("pages/console/console"', "dlHome(", "dlVoiceActions(", "dlDiagnostics(", "dlEnqueue(W,e)", "local/default-voice", "local/library"):
             if marker not in final_js:
                 raise RuntimeError("最终 APK 缺少手机联动逻辑 " + marker)
         for label in dianlan_theme.COPY.values():

@@ -1,6 +1,6 @@
 .script-page .info-card:before {
-  content:"AI WRITER";display:block;letter-spacing:2px;color:#5bf2d2;
-  font:600 12px/52px Arial,sans-serif;margin-bottom:10px;
+  content:"话术创作";display:block;letter-spacing:.1px;color:#eff7ff;
+  font:650 18px/52px system-ui,sans-serif;margin-bottom:10px;
   background:url("theme:wave") right center/58% 52px no-repeat;
 }
 .script-page .huashu-textarea {font-size:15px;line-height:1.7;height:clamp(160px,27vh,270px)}

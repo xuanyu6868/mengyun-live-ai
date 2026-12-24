@@ -16,3 +16,8 @@
 .log-page .log-line.err .log-text {color:#ff8997}
 .log-page .log-line.warn .log-text {color:#ffca8e}
 .log-page .log-line.ok .log-text {color:#52f1d2}
+.log-page .log-btns{gap:10px}
+.log-page .log-btn{min-height:44px;color:#77f5d6;background:#18393a}
+.log-page .log-btn.danger{background:#2b1e2b;color:#ff92a3}
+.log-page .log-line{padding:12px 0;border-bottom:1px solid #ffffff12}
+.log-page .log-text{font:13px/1.8 monospace;word-break:break-all}

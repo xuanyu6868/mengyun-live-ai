@@ -8,3 +8,5 @@
 .coin-log-page .item-amount.decrease {color:#ff90a0}
 .coin-log-page .coin-log-empty {text-align:center;color:#a0afca;font-size:14px}
 .coin-log-page .coin-log-empty:before {content:"";display:block;width:108px;height:108px;margin:0 auto 16px;background:url("theme:orb") center/contain no-repeat}
+.coin-log-page .coin-log-empty{margin:12vh 12px 0;padding:24px;background:var(--dl-card);border-radius:20px;border:var(--dl-line)}
+.coin-log-page .coin-log-item{border-left:3px solid #63e9c8}

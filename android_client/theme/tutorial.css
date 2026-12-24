@@ -6,3 +6,6 @@
 }
 .tutorial-page .tip {font-size:13px;color:#b3c6dc;line-height:1.6;margin-top:16px}
 .tutorial-page .tip:before {content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#52f1d2;margin:0 9px 2px 0}
+.tutorial-page .content:before{content:"开播入门";display:block;color:#f3f9ff;font-size:20px;font-weight:650;margin:4px 0 14px}
+.tutorial-page .tutorial-video{height:clamp(230px,56vh,590px)}
+.tutorial-page .tip{display:block;color:#b7ccdf;padding:13px 15px;background:#162535;border-radius:13px}

@@ -22,7 +22,7 @@ class AndroidThemeTest(unittest.TestCase):
         self.assertEqual(routes[0]["path"], "pages/home/home")
         self.assertEqual(
             set(theme.CSS_PATHS),
-            {theme.WWW + r["path"] + ".css" for r in routes[1:]},
+            {theme.WWW + r["path"] + ".css" for r in routes},
         )
         with tempfile.TemporaryDirectory() as d:
             source, output = Path(d) / "source.zip", Path(d) / "themed.zip"
@@ -32,13 +32,19 @@ class AndroidThemeTest(unittest.TestCase):
                         z.write(path, theme.WWW + path.relative_to(WEB).as_posix())
             counts = builder.build_unsigned_client(source, output, "http://127.0.0.1:8766")
             self.assertEqual(counts["float_ui_fix"], len(builder.FLOAT_UI_REPLACEMENTS))
-            self.assertEqual(counts["theme"], 13)
+            self.assertEqual(counts["theme"], 15)
             with ZipFile(source) as original, ZipFile(output) as patched:
                 theme.verify_theme(original, patched)
-                self.assertEqual(original.namelist(), patched.namelist())
+                self.assertEqual(original.namelist() + [theme.CONSOLE_CSS], patched.namelist())
+                config2 = patched.read(theme.ROUTES).decode()
+                updated = json.loads(re.search(r"const __uniRoutes = (\[.*?\])\.map", config2)[1])
+                self.assertEqual(routes, updated[:-1])
+                self.assertEqual(updated[-1]["path"], theme.CONSOLE)
+                self.assertRaises(ValueError, theme.add_console, config2.encode())
+                self.assertNotIn("theme:", patched.read(theme.CONSOLE_CSS).decode())
                 changed = {p for p in original.namelist() if original.read(p) != patched.read(p)}
                 self.assertEqual(changed, set(theme.TARGETS) | {builder.BUSINESS_JS})
-                for path in theme.TARGETS:
+                for path in set(theme.TARGETS) - {theme.ROUTES}:
                     text = patched.read(path).decode()
                     self.assertEqual(text.count(theme.MARKER), 1)
                     self.assertNotIn("theme:", text)
@@ -58,10 +64,15 @@ class AndroidThemeTest(unittest.TestCase):
                 for replacement in theme.COPY.values():
                     self.assertIn(replacement, script)
                 old = original.read(builder.BUSINESS_JS).decode()
-                self.assertEqual(re.findall(r'__definePage\([^)]+\)', old), re.findall(r'__definePage\([^)]+\)', script))
-                def home(js):
-                    return js[js.index('__name:"home"'):js.index('__name:"login"')]
-                self.assertEqual(home(old), home(script))
+                old_names = re.findall(r'__definePage\("([^"]+)"', old)
+                new_names = re.findall(r'__definePage\("([^"]+)"', script)
+                self.assertEqual(new_names, [old_names[0], theme.CONSOLE] + old_names[1:])
+                self.assertIn('dlHome(e,live)', script)
+                self.assertIn('__name:"FloatingLive",setup(){return ()=>e.createCommentVNode("")}', script)
+                self.assertNotIn('dlDeckComponent(', script)
+                self.assertNotIn('l.tryShowFloatIfReady()', script)
+                self.assertNotIn('$t(),B&&_t()', script)
+                self.assertIn('dlGo("console",true)', script)
 
     def test_refuse_unrecognized_theme_inputs(self):
         path = theme.WWW + 'pages/live/live.css'

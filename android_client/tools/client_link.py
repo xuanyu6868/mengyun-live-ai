@@ -274,8 +274,56 @@ def apply(script):
     section(
         '(e.openBlock(),e.createElementBlock("view",{key:2,class:"cost-row"}', "u.value?(e.openBlock()", ""
     )
+    # Display the phone's existing playback state. The renderer does not schedule audio.
+    once("const W=[];let q=!1", "const W=[],dlAudio=dlDeckAudio();let q=!1")
+    once("if(dlResetGap(),D=0", "if(dlAudio.reset(),dlResetGap(),D=0")
+    once("zt(),dlResetGap(),he=!1", "zt(),dlAudio.reset(),dlResetGap(),he=!1")
+    once('const a=String(i.segment_text||"")', 'dlAudio.record(s,i);const a=String(i.segment_text||"")')
+    once('const l=String(r.segment_text||"")', 'dlAudio.record(a,r);const l=String(r.segment_text||"")')
+    once("return{url:o.trim(),segmentText:i,mp3_2:s}", "return{url:o.trim(),segmentText:i,mp3_2:s,cohost_text:n.cohost_text}")
+    once('const{url:e,segmentText:o}=t,i=t.mp3_2||"";', 'const{url:e,segmentText:o}=t,i=t.mp3_2||"";dlAudio.record(e,{segment_text:o,cohost_text:t.cohost_text});')
+    once("o.src=e}catch(o)", "dlAudio.select(e),o.src=e}catch(o)")
+    once("{url:e,kind:s}", '{url:e,kind:s,text:String(o.segment_text||o.voice_text||"")}')
+    once("M=t;try{t.volume=.8}", "M=t;dlAudio.speaking(e);try{t.volume=.8}")
+    once("function Ct(){if(M){", "function Ct(){dlAudio.clear();if(M){")
+    once("show:t,waitingForScript:o", "deckSnapshot(){void c.value;return he?dlAudio.snapshot(W,pe,F&&!P,q,we):null},show:t,waitingForScript:o")
+    # Keep the store alive across page changes, and remove both automatic overlay entry points.
+    once('$t(),B&&_t()&&Nt(!1),setTimeout', 'setTimeout')
+    once('l.tryShowFloatIfReady()', 'void 0')
+    once('i.startLive(),n("log","at pages/live-detail/live-detail.vue:644"',
+         'await i.startLive(),dlGo("console",true),n("log","at pages/live-detail/live-detail.vue:644"')
+    once('async function be(){if(!(we.value||i.waitingForScript||i.show))',
+         'async function be(){if(dlActiveSession(i))return dlGo("console",true);if(!we.value)')
+    once('disabled:we.value||e.unref(i).waitingForScript||e.unref(i).show',
+         'disabled:we.value')
+    once('e.unref(i).waitingForScript?"AI正在生成话术...":e.unref(i).show?"直播进行中":"AI开播"',
+         'dlActiveSession(i)?"返回直播控制台":"开始直播"')
+    once('show:t,waitingForScript:o', 'deckIsRunning(){return he},show:t,waitingForScript:o')
+    once('__definePage("pages/home/home",Ot),',
+         '__definePage("pages/home/home",Ot),__definePage("pages/console/console",dlConsolePage(e)),')
+    def replace_page(start, end, replacement, limit=6000):
+        if script.count(start) != 1 or script.count(end) != 1:
+            raise ValueError("页面结构不匹配 " + start)
+        i = script.index(start)
+        j = script.index(end, i)
+        if not 0 < j-i < limit:
+            raise ValueError("无法定位页面范围")
+        once(script[i:j], replacement)
+    replace_page('__name:"FloatingLive",setup(t){', '}),[["__scopeId","data-v-1c09eb82"]]',
+                 '__name:"FloatingLive",setup(){return ()=>e.createCommentVNode("")}', limit=16000)
+    replace_page('__name:"home",setup(t){','}),[["__scopeId","data-v-8ffa8b14"]]',
+                 '__name:"home",setup(){At();const live=Vt();return ()=>dlHome(e,live)}')
+    replace_page('__name:"TabBar",props:', '}),[["__scopeId","data-v-3f0cd41b"]]',
+                 '__name:"TabBar",props:{active:String},setup(t){return ()=>dlTabs(e,t.active)}')
+    once('class:"menu-list glass-card"},[e.createElementVNode("view",{class:"list-row menu-row"',
+         'class:"menu-list glass-card"},[dlLogLink(e),e.createElementVNode("view",{class:"list-row menu-row"')
+    once('class:"live-title"},"我的直播间")', 'class:"live-title"},"我的直播间"),dlLiveLink(e,Vt())')
+    once('AI 智能体 · 7×24 小时无人值守直播','点蓝 AI · 直播工作台')
     once(
         "function B(e,t={}){",
-        Path(__file__).with_suffix(".js").read_text(encoding="utf-8") + "function B(e,t={}){",
+        Path(__file__).with_suffix(".js").read_text(encoding="utf-8")
+        + "\n" + Path(__file__).with_name("live_deck.js").read_text(encoding="utf-8")
+        + "\n" + Path(__file__).with_name("studio_v2.js").read_text(encoding="utf-8")
+        + "\nfunction B(e,t={}){",
     )
     return script

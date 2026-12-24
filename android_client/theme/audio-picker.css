@@ -18,3 +18,7 @@ body {
 .pick-btn {color:#031915;background:linear-gradient(110deg,#63f5cf,#30e0da)}
 .cancel-btn {color:#dfe9fa;background:#212b3d;max-width:440px}
 .status {color:#b5c2db}
+body{background:radial-gradient(ellipse at 30% 0,#123436,transparent 52%),#090e16}
+.pick-zone{border-color:#337b70;background:linear-gradient(130deg,#143233,#131d2e)}
+.pick-icon{background:url("theme:wave") center/100% auto no-repeat;height:92px}
+.cancel-btn{border:1px solid #2d3b51;background:#141d2b}

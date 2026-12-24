@@ -36,3 +36,18 @@
 .live-page .room-actions-row .room-btn:first-child .room-btn-ghost-text {color:#67f3d7}
 .live-page .room-actions-row .room-btn:last-child {background:#261c28;border-color:#ff899714;color:#ff94a6;flex-grow:0}
 .live-page .room-actions-row .room-btn:last-child .room-btn-ghost-text {color:#ff99a9}
+.live-page.live-page{padding-bottom:calc(166px + env(safe-area-inset-bottom))}
+.live-page .live-header{display:flex;align-items:center;justify-content:center}
+.live-page .bottom-bar {bottom:calc(64px + env(safe-area-inset-bottom));background:#0e1520;padding:10px 16px;border:none}
+.live-page .summary-card{margin:16px 0 20px;padding-top:18px;border-color:#285057}
+.live-page .summary-card:after{height:58px;background-size:108% 100%}
+.live-page .summary-value{font:650 25px/1.2 Arial,sans-serif;letter-spacing:.6px;color:#f0fbff}
+.live-page .summary-label{letter-spacing:.2px;color:#afc7d7}
+.live-page .room-main{display:flex;gap:14px}
+.live-page .room-card{padding:16px}
+.live-page .room-clock{display:none}
+.live-page .room-name{font-size:17px;font-weight:650}
+.live-page .room-duration{font-size:13px;letter-spacing:.2px}
+.live-page .room-actions-row{gap:10px}
+.live-page .room-btn{min-height:44px}
+.live-page .room-btn-ghost-text{font-size:14px}

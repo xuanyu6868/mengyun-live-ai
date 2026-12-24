@@ -14,3 +14,7 @@
 .zhiliu-page .cost-label {color:var(--text-muted)}
 .zhiliu-page .cost-value {color:#cfb7ff}
 .zhiliu-page .ex-header {border-bottom:var(--dl-line)}
+.zhiliu-page .upload-box{min-height:108px;border-radius:15px;background:#10252c;border-color:#377571}
+.zhiliu-page .grid-upload{background:#201e34;border-color:#514770}
+.zhiliu-page .grid-upload .upload-tip{color:#c3b6f7}
+.zhiliu-page .example-link{padding:9px 13px;font-size:13px}

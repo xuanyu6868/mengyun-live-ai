@@ -17,3 +17,11 @@
 .dl-root .textarea-wrap {background:var(--dl-card);border:var(--dl-line);border-radius:18px;box-sizing:border-box}
 .dl-root .textarea-placeholder,.dl-root .char-count {color:var(--text-muted)}
 .dl-root .generate-btn {margin-top:20px;font-size:16px;height:50px}
+.dl-root .info-card{background:var(--dl-hero);border:1px solid #294859}
+.dl-root .section-title{font-size:18px;font-weight:650;margin:12px 0 5px}
+.dl-root .step-badge{margin-top:19px;padding:5px 11px;background:#163432;border-radius:8px}
+.dl-root .step-badge-2{background:#2d2541}
+.dl-root .textarea-wrap{margin-top:14px;border-color:#324054;background:#101825;border-radius:15px}
+.dl-root .char-count{font:12px Arial}
+.dl-root .huashu-textarea,.dl-root .result-textarea{padding:15px;line-height:1.8;font-size:16px;color:#edf5ff}
+.dl-root .result-text{line-height:1.9}

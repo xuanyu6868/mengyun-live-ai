@@ -1,7 +1,9 @@
-"""Apply the mobile theme to compiled uni-app resources without touching home."""
+"""Theme all original pages and add the independent live console."""
 from __future__ import annotations
 
 import base64
+import json
+import re
 from functools import lru_cache
 from pathlib import Path
 from zipfile import ZipFile
@@ -11,6 +13,7 @@ WWW = "assets/apps/__UNI__53D40B4/www/"
 MARKER = "/* dianlan-inner-v1 */"
 # Use a real root selector even when uni-app keeps a previous page's style loaded.
 PAGES = {
+    "home": "home-page",
     "login": "login-page",
     "live": "live-page",
     "live-detail": "live-detail-page",
@@ -25,7 +28,32 @@ PAGES = {
 }
 CSS_PATHS = {f"{WWW}pages/{key}/{key}.css": key for key in PAGES}
 HTML_PATHS = {f"{WWW}static/{key}.html": key for key in ("audio-picker", "float-live")}
-TARGETS = CSS_PATHS | HTML_PATHS
+ROUTES = WWW + "app-config-service.js"
+CONSOLE = "pages/console/console"
+CONSOLE_CSS = WWW + CONSOLE + ".css"
+TARGETS = CSS_PATHS | HTML_PATHS | {ROUTES: "routes"}
+
+
+def add_console(raw: bytes) -> bytes:
+    source = raw.decode("utf-8")
+    pattern = r"const __uniRoutes = (\[.*?\])\.map"
+    matches = list(re.finditer(pattern, source))
+    if len(matches) != 1:
+        raise ValueError("路由配置与原包不符")
+    match = matches[0]
+    routes = json.loads(match[1])
+    if [r["path"] for r in routes].count("pages/home/home") != 1 or any(r["path"] == CONSOLE for r in routes):
+        raise ValueError("首页缺失或控制台路由重复")
+    routes.append({"path": CONSOLE, "meta": {"navigationBar": {
+        "titleText": "直播控制台", "style": "custom", "type": "default"},
+        "backgroundColor": "#090e16", "isNVue": False}})
+    return (source[:match.start(1)] + json.dumps(routes, ensure_ascii=False, separators=(",", ":"))
+            + source[match.end(1):]).encode("utf-8")
+
+
+def console_css():
+    css = (_sheet("studio-v2") + "\n" + _sheet("live-deck")).replace("theme:wave", _image("wave")).replace("theme:orb",_image("orb"))
+    return (MARKER + "\n" + css).encode("utf-8")
 
 
 def _sheet(name: str) -> str:
@@ -40,6 +68,8 @@ def _image(name: str) -> str:
 
 
 def themed_asset(path: str, raw: bytes) -> bytes:
+    if path == ROUTES:
+        return add_console(raw)
     if path not in TARGETS:
         return raw
     original = raw.decode("utf-8")
@@ -57,6 +87,7 @@ def themed_asset(path: str, raw: bytes) -> bytes:
         if ".float-panel[" in original:
             sheets.append(_sheet("float-live"))
         sheets.append(_sheet(page))
+        sheets.append(_sheet("studio-v2"))
     else:
         root = "body"
         if original.count("</head>") != 1:
@@ -81,18 +112,18 @@ def check_inputs(archive: ZipFile) -> None:
 
 def verify_theme(original: ZipFile, output: ZipFile) -> None:
     check_inputs(output)
+    if output.namelist().count(CONSOLE_CSS) != 1 or output.read(CONSOLE_CSS) != console_css():
+        raise ValueError("控制台样式未正确写入")
     for path in TARGETS:
         if output.read(path) != themed_asset(path, original.read(path)):
             raise ValueError(f"未正确应用主题：{path}")
     for path in original.namelist():
-        if path.startswith((WWW + "pages/home/", WWW + "static/home/")) or path in (
-            WWW + "app.css", WWW + "app-config-service.js"
-        ):
+        if path.startswith(WWW + "static/home/") or path == WWW + "app.css":
             if original.read(path) != output.read(path):
                 raise ValueError(f"首页资源或全局配置发生变化：{path}")
 
 
-# Only match whole render literals or component-local fragments. No route changes.
+# Only match whole render literals or component-local fragments. The route list is patched separately.
 LABELS = {
     ('live-title', '直播间'): '我的直播间',
     ('hero-title', '直播间'): '直播搭建',

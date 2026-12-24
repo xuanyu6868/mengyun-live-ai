@@ -7,3 +7,6 @@
 .result-page .result-textarea {height:clamp(215px,54vh,560px);font-size:15px;line-height:1.85;letter-spacing:.25px}
 .result-page .copy-btn {border-radius:15px;background:var(--dl-accent);box-shadow:none;height:50px}
 .result-page .copy-btn-text {color:#031915}
+.result-page .content{padding-top:10px}
+.result-page .section-title:before{background:#af98f9}
+.result-page .copy-btn{margin-top:18px}

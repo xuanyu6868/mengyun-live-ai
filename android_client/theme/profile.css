@@ -20,3 +20,14 @@
 .profile-page .menu-row:nth-child(3) .menu-icon {background:#29253d;color:#b49cff}
 .profile-page .logout-btn {background:#241b25;border:1px solid #ff89971f;border-radius:15px;box-shadow:none}
 .profile-page .logout-text,.profile-page .logout-icon {color:#ff9baa}
+.profile-page .user-card{padding:18px;background:var(--dl-hero);border-color:#274855}
+.profile-page .user-avatar-large{background:#143535;box-shadow:none;border:1px solid #32605c}
+.profile-page .dl-panel{background:url("theme:wave") right -32px top 6px/51% 70px no-repeat,#141e2c;gap:8px;padding:17px}
+.profile-page .dl-title{margin:0}.profile-page .dl-note{max-width:60%;color:#abc2d9;font-family:monospace}
+.profile-page .dl-button{margin-top:8px}
+.profile-page .menu-list{overflow:hidden}
+.profile-page .stat-row,.profile-page .menu-row{padding:12px 16px}
+.profile-page .logout-btn{font-size:15px;min-height:48px}
+.profile-page .user-avatar-large{border-radius:50%;overflow:hidden}
+.profile-page .dl-panel{margin:0 16px 12px;width:auto}
+.profile-page .dl-note{overflow-wrap:anywhere}
