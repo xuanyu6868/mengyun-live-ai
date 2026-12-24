@@ -10,22 +10,25 @@ from __future__ import annotations
 import argparse
 import asyncio
 import hmac
+import io
 import json
 import os
 import random
 import re
+import secrets
 import shutil
 import socket
 import threading
 import time
 import uuid
 from collections import deque
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, urlsplit
 
+import qrcode
 import uvicorn
 from fastapi import (
     Depends,
@@ -38,10 +41,11 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
+import live_ops
 from dianlan_speech import (
     ScriptCycle,
     answer,
@@ -86,8 +90,8 @@ class Settings:
     port: int = 8766
     public_base_url: str = ""
     account: str = "13800000000"
-    password: str = "mengyun123"
-    token: str = "mengyun-dianlan-local-token"
+    password: str = field(default_factory=lambda: secrets.token_urlsafe(12))
+    token: str = field(default_factory=lambda: secrets.token_urlsafe(32))
 
     ai_rewrite: bool = False
     vision_model: str = ""
@@ -136,7 +140,16 @@ def load_settings(path: Path = DEFAULT_CONFIG_PATH) -> Settings:
             known[field] = os.environ[env_name]
     if os.environ.get("DIANLAN_PORT"):
         known["port"] = int(os.environ["DIANLAN_PORT"])
-    return Settings(**known).resolved()
+    settings = Settings(**known).resolved()
+    missing = [key for key in ("password", "token") if key not in known]
+    if missing:
+        if path.exists():
+            raise ValueError("请在本机配置或环境变量中设置 " + "、".join(missing))
+        # Never copy credentials from the environment into a new file.
+        with path.open("x", encoding="utf-8") as out:
+            json.dump({key: getattr(settings, key) for key in missing}, out, indent=2)
+        print(f"已在 {path} 生成本机登录配置，请妥善保管。")
+    return settings
 
 
 def user_info(settings: Settings) -> dict[str, Any]:
@@ -288,6 +301,9 @@ class LocalLiveEngine(VoiceServices):
         self.last_event_at: dict[str, float] = {}
         self.next_voice_id = 100
         self._load_state()
+        self.ops = live_ops.Operations(self.data_dir)
+        self.log_lock = threading.Lock()
+        live_ops.prune_media(self.media_dir, {v.get("preview_file") for v in self.custom_voices.values()})
         self.next_voice_id = max(self.next_voice_id, max(map(int, self.custom_voices), default=99) + 1)
 
     def _load_state(self) -> None:
@@ -322,6 +338,11 @@ class LocalLiveEngine(VoiceServices):
             project.update({key: value for key, value in payload.items() if value is not None})
             # A room can be restarted many times. Never persist the playback session.
             project.pop("session_id", None)
+            live_ops.options(project.get("live_options", {}))
+            if "product" in payload:
+                project["product"] = live_ops.product(payload["product"]) if payload["product"] else {}
+            if project.get("product") and project["product"]["notes"] != str(project.get("zhulitext", "")).strip():
+                project.pop("product")
             if "zhulitext" in payload:
                 project["product_notes"] = str(payload["zhulitext"] or "")[:2000]
             elif "product_notes" in payload:
@@ -373,6 +394,8 @@ class LocalLiveEngine(VoiceServices):
                 self.clients.discard(client)
                 client.put_threadsafe({"code": 1, "event": "live.stopped", "type": "live.stopped",
                                        "session_id": client.session_id, "content": []})
+        self.ops.finish()
+        self.ops.reset(self.projects[task_id]["config_name"] if task_id else "")
         self.active_task_id = task_id
         self.session_id = uuid.uuid4().hex if task_id else None
         self.generation += 1
@@ -431,6 +454,7 @@ class LocalLiveEngine(VoiceServices):
 
     def status(self) -> dict[str, Any]:
         with self.lock:
+            self._expire()
             return {
                 "active_task_id": self.active_task_id,
                 "main_queue": len(self.main_queue),
@@ -481,7 +505,10 @@ class LocalLiveEngine(VoiceServices):
 
     @staticmethod
     def public_audio(item: dict[str, Any]) -> dict[str, Any]:
-        return {key: value for key, value in item.items() if key not in ("local_path", "cohost_path")}
+        result = {key: value for key, value in item.items() if key not in ("local_path", "cohost_path", "_deadline")}
+        if "_deadline" in item:
+            result["remaining_ms"] = max(0, int((item["_deadline"] - time.monotonic()) * 1000))
+        return result
 
     def _background_audio(self, text, cfg, generation):
         # Replies use their own single worker. GPT-SoVITS itself already serializes calls.
@@ -516,17 +543,32 @@ class LocalLiveEngine(VoiceServices):
             name="dianlan-main-tts",
         ).start()
 
+    def session_project(self):
+        project = dict(self.projects[self.active_task_id])
+        if self.ops.voice:
+            project["live_voice_clone_id"] = self.ops.voice
+        return project
+
+    def _chat(self, generation):
+        def counted(*args, **kwargs):
+            with self.lock:
+                if generation != self.generation:
+                    return ""
+                self.ops.stats["model"] += 1
+            return ai_chat(*args, **kwargs)
+        return counted
+
     def _main_worker(self, task_id: str, generation: int, job: str) -> None:
         try:
             with self.lock:
                 if generation != self.generation:
                     return
-                project, cycle = dict(self.projects[task_id]), self.cycle
+                project, cycle = self.session_project(), self.cycle
             cfg = self._voice_config(project)
             mode = project.get("aimode")
             rewrite = mode == "全拟人" or (not mode and self.settings.ai_rewrite)
             for _ in cycle.lines:
-                candidate = cycle.take(dict(cfg, instructions=project.get("wenanbuchong", "")), ai_chat,
+                candidate = cycle.take(dict(cfg, instructions=project.get("wenanbuchong", "")), self._chat(generation),
                                        rewrite, original_only=mode == "原文")
                 text = spoken_text(project, candidate)
                 if text:
@@ -550,6 +592,7 @@ class LocalLiveEngine(VoiceServices):
                         if item.get(field):
                             Path(item[field]).unlink(missing_ok=True)
                     return
+                self.ops.stats["chars"] += len(text) + len(item.get("cohost_text", ""))
                 cycle.commit(text)
                 if self.main_job_first and not self.first_pushed and self.clients:
                     if self._holding_main():
@@ -562,6 +605,7 @@ class LocalLiveEngine(VoiceServices):
         except Exception as exc:
             with self.lock:
                 if generation == self.generation:
+                    self.ops.stats["synthesis_failed"] += 1
                     self.last_error = str(exc)[:200] if isinstance(exc, ValueError) else "语音合成失败，请检查电脑端语音服务"
                     self.broadcast({"type": "huashu_youhua_result", "event": "huashu_youhua_result", "code": 0,
                                     "content": [{"status": 3, "fail_txt": self.last_error}]})
@@ -582,11 +626,23 @@ class LocalLiveEngine(VoiceServices):
             }
         )
 
+    def _expire(self):
+        now = time.monotonic()
+        for queue in (self.ready_replies, self.events["reply"]):
+            for item in list(queue):
+                data = item if isinstance(item, dict) else item[1]
+                if data.get("_deadline", float("inf")) <= now:
+                    queue.remove(item)
+                    if isinstance(item, tuple):
+                        self.recent_questions.pop(item[2], None)
+                    self.ops.stats["expired"] += 1
+
     def next_main_audio(self, task_id: Any, session_id=None, reply_only=False) -> dict[str, Any] | None:
         key = str(task_id or "")
         with self.lock:
             if self.active_task_id != key or (session_id and session_id != self.session_id):
                 return None
+            self._expire()
             # With no connected WebSocket, let an authenticated poll receive the reply once.
             if self.ready_replies:
                 return self.public_audio(self.ready_replies.popleft())
@@ -600,6 +656,7 @@ class LocalLiveEngine(VoiceServices):
 
     def kick_first(self) -> None:
         with self.lock:
+            self._expire()
             if self.ready_replies:
                 while self.ready_replies:
                     self._send_event("huifu", self.ready_replies.popleft())
@@ -650,7 +707,7 @@ class LocalLiveEngine(VoiceServices):
         ), False
 
     def answer_question(self, question, project, spoken, previous):
-        return answer(question, self.bridge.config(), project, spoken, previous, self.qa_path, ai_chat)
+        return answer(question, self.bridge.config(), project, spoken, previous, self.qa_path, self._chat(project.get("_generation", self.generation)))
 
     @staticmethod
     def template_text(project: dict[str, Any], kind: str) -> str:
@@ -727,6 +784,8 @@ class LocalLiveEngine(VoiceServices):
                 if lane != "reply" and now - self.last_event_at.get(kind, -1e9) < seconds:
                     return "limited"
             key = None
+            priority = 0
+            opts = project.get("live_options", {})
             if lane == "reply":
                 name, question = comment_fields(payload)
                 if ignored_viewer(self.projects[task_id], name):
@@ -736,29 +795,53 @@ class LocalLiveEngine(VoiceServices):
                 if str(self.projects[task_id].get("reply_enabled", True)).lower() in {"false", "0", "off"}:
                     return "disabled"
                 viewer = str(payload.get("sec_uid") or payload.get("short_id") or "")[:128]
+                self._expire()
+                topic = ""
+                if opts.get("smart"):
+                    priority, topic = live_ops.intent(question)
                 key = (normalized(name), viewer, normalized(question))
+                self.ops.topics.append(topic or question[:60])
                 self.recent_questions = {
                     k: v for k, v in self.recent_questions.items() if v is None or now - v < DUPLICATE_SECONDS
                 }
                 # HTTP may carry a user ID while WS only carries a nickname.
                 if any(
-                    q == key[2] and (uid == viewer if uid and viewer else n == key[0])
+                    (q == key[2] and (uid == viewer if uid and viewer else n == key[0]))
+                    or (topic and live_ops.intent(q)[1] == topic)
                     for n, uid, q in self.recent_questions
                 ):
+                    self.ops.stats["merged"] += 1
                     self.duplicates += 1
                     return "duplicate"
-                if len(pending) + len(self.ready_replies) + int(self.inflight_reply is not None) >= REPLY_LIMIT:
+                if len(pending) + len(self.ready_replies) + int(self.inflight_reply is not None) >= opts.get("limit", REPLY_LIMIT):
+                    self.ops.stats["full"] += 1
                     self.rejected_full += 1
                     return "full"
                 self.recent_questions[key] = None
-                payload = dict(payload, name=name or "朋友", wen=question)
+                self.ops.stats["queued"] += 1
+                identity = ("uid", viewer) if viewer else ("name", key[0])
+                prev = ""
+                if opts.get("smart") and identity[1]:
+                    memory = self.ops.memory
+                    if identity in memory and now - memory[identity][0] < 120:
+                        prev = memory[identity][1]
+                    memory.pop(identity, None)
+                    if len(memory) >= 100:
+                        memory.pop(next(iter(memory)))
+                    memory[identity] = now, question
+                payload = dict(name=name or "朋友", wen=question, prior=prev, priority=priority,
+                               _deadline=now + opts.get("ttl", 90))
             else:
                 if ignored_viewer(self.projects[task_id], payload.get("name")):
                     return "ignored"
                 if (not project.get("interaction_settings") and now - self.last_event_at.get(kind, -1e9) < 2.0) or len(pending) >= 8:
                     return "limited"
                 self.last_event_at[kind] = now
-            pending.append((kind, dict(payload), key))
+            index = next((i for i, entry in enumerate(pending)
+                          if priority > entry[1].get("priority", 0)), len(pending)) if priority else len(pending)
+            if kind != "huifu":
+                payload = {k: v for k, v in payload.items() if k not in ("_deadline", "prior", "priority")}
+            pending.insert(index, (kind, dict(payload), key))
             if lane not in self.workers:
                 self.workers.add(lane)
                 if lane == "reply":
@@ -777,6 +860,7 @@ class LocalLiveEngine(VoiceServices):
                 if generation != self.generation:
                     return
                 pending = self.events[lane]
+                self._expire()
                 if not pending:
                     self.workers.discard(lane)
                     self.changed.notify_all()
@@ -787,11 +871,17 @@ class LocalLiveEngine(VoiceServices):
                 if lane == "reply":
                     self.inflight_reply = key
                     self.reply_started = time.monotonic()
-                project = dict(self.projects[task_id])
+                project = dict(self.session_project(), _generation=generation, prior=payload.get("prior", ""))
                 spoken, previous = self.spoken, self.previous_reply
+                if project.get("live_options", {}).get("smart"):
+                    previous = ""
+                transition = (lane == "reply" and spoken and not pending and
+                              project.get("live_options", {}).get("bridge") and self.ops.stats["ready"] % 3 == 0)
             try:
                 reply = self.answer_question(payload["wen"], project, spoken, previous) if lane == "reply" else ""
                 text = spoken_text(project, self.render_event(project, kind, payload, reply))
+                if text and transition:
+                    text += spoken_text(project, random.choice(("好，咱们接着聊。", "我们接着往下看。")))
                 if not text:
                     raise ValueError("互动内容已被过滤")
                 cfg = self._voice_config(project, "reply" if lane == "reply" else "main")
@@ -812,10 +902,18 @@ class LocalLiveEngine(VoiceServices):
                     if lane == "reply":
                         self.inflight_reply = None
                         self.recent_questions[key] = time.monotonic()
+                        self.ops.stats["chars"] += len(text)
+                        item["_deadline"] = payload["_deadline"]
+                        if time.monotonic() >= item["_deadline"]:
+                            self.ops.stats["expired"] += 1
+                            continue
+                        self.ops.stats["ready"] += 1
                         self.previous_reply = reply
                         if not self.clients:
                             self.ready_replies.append(item)
                             continue
+                    if lane != "reply":
+                        self.ops.stats["chars"] += len(text)
                     self._send_event(kind, item)
             except Exception as exc:
                 with self.lock:
@@ -824,6 +922,7 @@ class LocalLiveEngine(VoiceServices):
                     if lane == "reply":
                         self.inflight_reply = None
                         self.recent_questions.pop(key, None)
+                    self.ops.stats["synthesis_failed"] += 1
                     self.last_error = str(exc)[:200] if isinstance(exc, ValueError) else f"{kind} 合成失败，请检查语音服务"
                     self.broadcast(
                         {
@@ -861,8 +960,8 @@ class LocalLiveEngine(VoiceServices):
             )
         }
         allowed["received_at"] = utc_now()
-        with self.comment_log.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(allowed, ensure_ascii=False) + "\n")
+        with self.log_lock:
+            live_ops.append_log(self.comment_log, allowed)
 
     def record_client_log(self, payload: dict[str, Any]) -> None:
         raw = {
@@ -871,8 +970,8 @@ class LocalLiveEngine(VoiceServices):
             "location": str(payload.get("location") or "")[:200],
             "args": str(payload.get("args") or "")[:12000],
         }
-        with self.client_log.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(raw, ensure_ascii=False) + "\n")
+        with self.log_lock:
+            live_ops.append_log(self.client_log, raw)
 
 
 def create_app(settings: Settings, engine: LocalLiveEngine | None = None) -> tuple[FastAPI, LocalLiveEngine]:
@@ -927,13 +1026,118 @@ def create_app(settings: Settings, engine: LocalLiveEngine | None = None) -> tup
             },
         )
 
+    @app.get("/manage", include_in_schema=False)
+    def manage():
+        return FileResponse(BASE / "android_client/studio/manage.html", headers={
+            "Cache-Control": "no-store", "X-Frame-Options": "DENY",
+            "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+                                       "style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'self'",
+        })
+
+    @app.get("/pair.png", include_in_schema=False)
+    def pair():
+        buf = io.BytesIO()
+        qrcode.make(settings.public_base_url).save(buf, format="PNG")
+        return Response(buf.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/local/monitor", dependencies=[Depends(authorized)])
+    def monitor():
+        with live.lock:
+            live._expire()
+            return ok(dict(status=live.status(), current=live.ops.summary() if live.session_id else None,
+                           history=live.ops.history, prices=live.ops.prices, products=live.ops.products,
+                           address=settings.public_base_url))
+
+    @app.post("/api/local/products", dependencies=[Depends(authorized)])
+    async def save_product(request: Request):
+        try:
+            data = await request_data(request)
+            with live.lock:
+                live.ops.save(data)
+                return ok(live.ops.products)
+        except ValueError as exc:
+            return fail(str(exc), 422)
+        except OSError:
+            return fail("商品库写入失败", 500)
+
+    @app.post("/api/local/prices", dependencies=[Depends(authorized)])
+    async def set_prices(request: Request):
+        data = await request_data(request)
+        try:
+            prices = {k: float(data[k]) for k in ("model", "voice")}
+            if not all(0 <= v <= 100000 for v in prices.values()):
+                raise ValueError()
+            with live.lock:
+                live_ops.write_json(live.ops.price_file, prices)
+                live.ops.prices = prices
+                return ok(prices)
+        except (ValueError, TypeError, KeyError, OverflowError):
+            return fail("请填写非负单价", 422)
+        except OSError:
+            return fail("单价保存失败", 500)
+
+    @app.post("/api/local/playback", dependencies=[Depends(authorized)])
+    async def playback(request: Request):
+        data = await request_data(request)
+        with live.lock:
+            if not live.session_id or data.get("session_id") != live.session_id:
+                return fail("场次已结束", 409)
+            event = str(data.get("event"))
+            receipt = str(data.get("receipt", ""))[:80]
+            if not receipt or event not in ("played", "failed", "skipped", "dropped", "muted"):
+                return fail("未知播放记录", 422)
+            if receipt not in live.ops.reports:
+                live.ops.reports.append(receipt)
+                live.ops.stats[event] += 1
+            return ok(True)
+
+    @app.post("/api/local/voice", dependencies=[Depends(authorized)])
+    async def session_voice(request: Request):
+        data = await request_data(request)
+        with live.lock:
+            if not live.session_id or data.get("session_id") != live.session_id:
+                return fail("场次已结束", 409)
+            try:
+                voice = live.lookup_voice(data.get("id"), live.bridge.config())
+                live.ops.voice = voice["id"]
+                return ok({"name": voice["name"]})
+            except ValueError as exc:
+                return fail(str(exc), 422)
+
+    @app.post("/api/local/insert", dependencies=[Depends(authorized)])
+    @app.post("/api/local/rehearse", dependencies=[Depends(authorized)])
+    async def clip(request: Request):
+        data = await request_data(request)
+        insert = request.url.path.endswith("/insert")
+        try:
+            with live.lock:
+                if insert and (not live.session_id or data.get("session_id") != live.session_id):
+                    return fail("场次已结束", 409)
+                project = live.session_project() if insert else data
+                text = spoken_text(project, str(data.get("text") or "")[:300 if insert else 100])
+                if not text:
+                    return fail("请填写可播出的文字", 422)
+                cfg = live._voice_config(project)
+            item = await run_in_threadpool(live._media_item, text, cfg)
+            if insert:
+                with live.lock:
+                    if live.session_id != data["session_id"]:
+                        return fail("场次已结束", 409)
+                    live.ops.stats["chars"] += len(text)
+            return ok(live.public_audio(item))
+        except (TypeError, ValueError, RuntimeError, OSError):
+            return fail("合成失败，请检查音色和电脑语音服务", 422)
+
     @app.get("/health")
     async def health() -> dict[str, Any]:
         return {"ok": True, "time": utc_now(), "status": live.status()}
 
+    @app.post("/api/local/status", dependencies=[Depends(authorized)])
     @app.get("/api/local/status", dependencies=[Depends(authorized)])
     async def local_status() -> dict[str, Any]:
-        return ok(live.status())
+        with live.lock:
+            return ok(dict(live.status(), session_id=live.session_id, device=live.ops.device,
+                           model_configured=bool(live.bridge.config().get("key"))))
 
     @app.post("/api/Login/in")
     async def login(request: Request) -> dict[str, Any]:
@@ -965,7 +1169,14 @@ def create_app(settings: Settings, engine: LocalLiveEngine | None = None) -> tup
 
     def project_result(payload, message):
         try:
-            return ok(live.save_project(payload), message)
+            device = str(payload.pop("device", "未命名设备"))[:64]
+            takeover = payload.pop("takeover_session", None)
+            with live.lock:
+                if takeover != live.session_id:
+                    return fail("直播占用状态已改变，请重新检查后确认接管，或先结束原场次", 409)
+                project = live.save_project(payload)
+                live.ops.device = device
+                return ok(project, message)
         except OSError:
             return fail("电脑无法保存直播配置，请检查磁盘和权限", 500)
         except (ValueError, TypeError, OverflowError) as exc:
@@ -1024,7 +1235,7 @@ def create_app(settings: Settings, engine: LocalLiveEngine | None = None) -> tup
     @app.post("/api/local/library", dependencies=[Depends(authorized)])
     def library():
         try:
-            return ok(desktop_library(BASE / "data" / "copywriting", live.bridge.config()))
+            return ok(dict(desktop_library(BASE / "data" / "copywriting", live.bridge.config()), products=live.ops.products))
         except (OSError, ValueError, TypeError):
             return fail("电脑端资料读取失败，请检查话术文件和声音参数", 422)
 
@@ -1264,6 +1475,7 @@ def main() -> None:
     print("梦云点蓝本地服务器")
     print("APK HTTP:", settings.public_base_url)
     print("APK WebSocket:", settings.websocket_url)
+    print("电脑管理:", settings.public_base_url + "/manage")
     print("登录账号:", settings.account)
     if args.check:
         return

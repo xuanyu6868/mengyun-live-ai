@@ -30,7 +30,7 @@ def apply(script):
     section(
         "function(e){const t=W.findIndex((t=>t.kind===e.kind))",
         "}({url:e,kind:s})",
-        'function(e){dlEnqueue(W,e);if(e.kind==="huifu")h.value++;vt()',
+        'function(e){dlEnqueue(W,e);vt()',
     )
     once(
         's=i in xe?i:"huanying";if(o.mp3)',
@@ -40,7 +40,7 @@ def apply(script):
         "function vt(){if(q)return;",
         'function vt(){if(q)return;if(we){if(!W.length||W[0].kind!=="huifu"){pt=true;return}$e()}',
     )
-    once("mt>3&&he&&!F&&!k.value&&!Q", 'mt>3&&e.kind!=="huifu"&&he&&!F&&!k.value&&!Q')
+    once("mt>3&&he&&!F&&!k.value&&!Q", 'mt>3&&e.kind!=="huifu"&&e.kind!=="manual"&&he&&!F&&!k.value&&!Q')
     once(
         "ge&&x.value?function(e){const t=()=>{we=!1,$e();",
         'ge&&x.value&&!W.some(x=>x.kind==="huifu")?function(e){const t=()=>{we=!1,$e();',
@@ -100,6 +100,7 @@ def apply(script):
         'e.createElementVNode("view",{class:e.normalizeClass(["btn-delete"',
         'dlVoiceActions(e,t,p,E),t.built_in||t.desktop?e.createCommentVNode(""):',
     )
+    once('__name:"live-detail",setup(t){At();','__name:"live-detail",setup(t){At();dlOnExit();')
     once("function M(){if($)", "function M(){dlStop();if($)")
     section(
         "function F(e){const t=D(e);if(String(B.value)", "function P(){M()", "function F(e){dlListen(e,B)}"
@@ -121,6 +122,9 @@ def apply(script):
     once("k.value=e,b.value=D(e),_.value=!1", "M(),k.value=e,b.value=D(e),_.value=!1")
     once("N.value=e,E.value=D(e),x.value=!1", "M(),N.value=e,E.value=D(e),x.value=!1")
 
+    for ref in ("fe","he"):
+        once(ref+'.value=Math.round(10*(e>5?e/100:e))/10',ref+'.value=Math.round(100*(e>5?e/100:e))/100')
+        once('Math.round(10*'+ref+'.value)/10','Math.round(100*'+ref+'.value)/100')
     # Project-specific settings must survive editing, clearing and restarting a room.
     once("fe.value=1.3,he.value=1.3", "fe.value=1,he.value=1")
     once("fe=e.ref(1.3),he=e.ref(1.3)", "fe=e.ref(1),he=e.ref(1)")
@@ -135,17 +139,13 @@ def apply(script):
     )
     once(
         "e.audio_interval=me.value,ve.value.trim()&&(e.weijinchi=ve.value.trim())",
-        "e.audio_interval=Number(me.value)||0,e.weijinchi=ve.value.trim(),e.pitch=dlPitch.value,e.inflection=dlTone.value,e.cohost_script=dlCo.value",
+        "e.audio_interval=Number(me.value)||0,e.weijinchi=ve.value.trim(),e.pitch=dlPitch.value,e.inflection=dlTone.value,e.cohost_script=dlCo.value,e.live_options={...axOptions.value}",
     )
     once(
         've.value=o.weijinchi??o.banned_words??""',
-        've.value=o.weijinchi??o.banned_words??"",me.value=Number(o.audio_interval)||0,dlPitch.value=Number(o.pitch)||0,dlTone.value=o.inflection!==false,dlCo.value=o.cohost_script||""',
+        've.value=o.weijinchi??o.banned_words??"",me.value=Number(o.audio_interval)||0,dlPitch.value=Number(o.pitch)||0,dlTone.value=o.inflection!==false,dlCo.value=o.cohost_script||"",axOptions.value={...axOptions.value,...(o.live_options||{})}',
     )
     once("i.cohostVoiceEnabled=!!E.value", "dlGap=1000*Number(me.value||0),i.cohostVoiceEnabled=!!E.value")
-    once(
-        'e.createCommentVNode("",!0),e.createElementVNode("view",{class:"ban-section"}',
-        'dlSettings(e,me,dlPitch,dlTone,dlCo),e.createElementVNode("view",{class:"ban-section"}',
-    )
     anchor = 'e.createElementVNode("view",{class:"config-header"},[e.createVNode(r,{name:"bolt"})'
     once(
         anchor,
@@ -186,23 +186,18 @@ def apply(script):
     )
     once('key:"huifu",label:"4. 回复语",text:"",freq:60', 'key:"huifu",label:"4. 回复语",text:"",freq:1')
     once(
-        'e.renderList("baoshi"===t.key?de:ue,',
-        'e.renderList("huifu"===t.key?[{label:"评论优先",value:1},{label:"不回复",value:0}]:"baoshi"===t.key?de:ue,',
-    )
-    once(
         'if(!Number.isNaN(t)){const n="baoshi"===e.key?de:ue;',
         'if(!Number.isNaN(t)){if(e.key==="huifu"){e.freq=t>0?1:0;continue}const n="baoshi"===e.key?de:ue;',
     )
     once(
-        "用 | 隔开；严禁填写单个汉字或字符的违禁词，前端不会强制阻拦，但后台会直接忽略单字符违禁词。",
-        "用 | 分隔，每个词至少两个字。主讲、助播和评论回复在合成前都会过滤。",
-    )
-    once(
         "function ye(){ce.value=!1}",
         """function ye(){ce.value=!1}
+    const axOptions=e.ref({smart:true,bridge:true,ttl:45,limit:6});
+    const axUI=e.ref({}),dlProduct=e.ref(null);
     let dlRestore=()=>{};
     function dlOpen(advanced){
-      const refs=advanced?[fe,he,me,dlPitch,dlTone,dlCo,ve,ge]:[ae,K,te];
+      axUI.value={tab:0,error:"",open:""};
+      const refs=advanced?[fe,he,me,dlPitch,dlTone,dlCo,ve,ge,axOptions]:[ae,K,te,ge];
       const saved=JSON.parse(JSON.stringify(refs.map(ref=>ref.value)));
       const checked=se.map(item=>item.checked);
       dlRestore=()=>{
@@ -219,6 +214,25 @@ def apply(script):
         for button in ("adv-btn adv-btn-cancel", "adv-close-btn", "adv-backdrop"):
             anchor = 'class:"' + button + '",onClick:'
             once(anchor + dialog + "}", anchor + "dlRestore}")
+    once('ge.value.forEach((e=>{e.text=e.default}))', """ge.value.forEach(item=>{
+      item.default=item.text=({huanying:"欢迎&昵称&，有什么想问的可以打在评论区。",
+        guanzhu:"谢谢&昵称&的关注！",dianzan:"谢谢&昵称&的点赞。",
+        huifu:"#答案#",baoshi:"现在是@时间@。"})[item.key]
+    })""")
+    # Replace the entire advanced dialog, leaving the original basic dialog intact.
+    first = 'ce.value?(e.openBlock(),e.createElementBlock("view",{key:2,class:"adv-overlay"}'
+    start = script.index(first)
+    end = script.index(':e.createCommentVNode("",!0),e.createVNode(s)])}}}),', start)
+    if script.count(first) != 1 or not 3000 < end-start < 9000:
+        raise ValueError("无法定位原高级设置")
+    once(script[start:end], """ce.value?dlAdvanced(e,{ui:axUI.value,low:fe,high:he,gap:me,pitch:dlPitch,
+         tone:dlTone,cohost:dlCo,blocked:ve,rules:ge,switches:se,options:axOptions.value,
+         cancel:dlRestore,confirm:ye})""")
+    once('onClick:e=>t.checked=!t.checked', '''onClick:()=>{
+      t.checked=!t.checked;
+      const item=ge.value.find(r=>r.key===({welcome:"huanying",reply:"huifu",time:"baoshi"})[t.value]);
+      if(item&&t.checked&&!item.freq)item.freq=t.value==="reply"?1:t.value==="time"?120:60
+    }''')
     # No local account provisioning, credits or billing.
     section(
         'e.createElementVNode("view",{class:"mode-tabs"}',
@@ -418,11 +432,69 @@ def apply(script):
                 zt();m.value="disconnected";throw err
               }
             }''')
+    # Resolve the selected computer once per process, including uploads and comment fallback.
+    once('I="https://wurenzhibo.30k.cc",A="wss://wurenzhibo.30k.cc/ws"',
+         'I=dlOrigin("https://wurenzhibo.30k.cc"),A=I.replace(/^http/,"ws")+"/ws"')
+    once('encodeURIComponent("https://wurenzhibo.30k.cc")', 'encodeURIComponent(dlBase())')
+    once('"https://max.30k.cc/api/sv.liveTask/submitTaskRecord"', 'dlBase()+"/api/sv.liveTask/submitTaskRecord"')
+    once('"使用电脑配置的账号登录"),', '"使用电脑配置的账号登录"),dlButton(e,dlBase()+" · 更换电脑",dlPair),')
+    section('v.value?(e.live_broadcast_config_id=m.value,', ',"1"===String(t.code)){const e=t.data',
+            't=await dlLaunch(e,v.value?m.value:null)')
+    once('axOptions.value={...axOptions.value,...(o.live_options||{})}', 'dlProduct.value=o.product||null,axOptions.value={...axOptions.value,...(o.live_options||{})}')
+    once('e.live_options={...axOptions.value}', 'e.live_options={...axOptions.value},e.product=dlProduct.value?.notes===e.zhulitext?dlProduct.value:{}')
+    once('()=>dlImport(T,V,fe,he,me,dlPitch,dlTone)),', '''()=>dlImport(T,V,fe,he,me,dlPitch,dlTone,dlProduct)),
+      dlButton(e,"试播开头 · 最长 30 秒",()=>dlRehearse({text:T.value,live_voice_clone_id:y.value,
+          speed1:fe.value,speed2:he.value,pitch:dlPitch.value,inflection:dlTone.value,weijinchi:ve.value})),''')
+    once(',"huifu"===i&&h.value++)', ')')
+    once('M===t&&(n("log","at stores/live.ts:1398"', 'M===t&&(e.kind==="huifu"&&(dlMuted?dlCount("muted"):(h.value++,dlCount("played"))),n("log","at stores/live.ts:1398"')
+    once('M===t&&(n("error","at stores/live.ts:1405"', 'M===t&&(dlCount("failed"),n("error","at stores/live.ts:1405"')
+    once('n("error","at stores/live.ts:1413"', 'dlCount("failed");n("error","at stores/live.ts:1413"')
+    once('let dlClip=0,q=!1','let dlClip=0,dlWait=null,dlMuted=false,q=!1')
+    once('if(++ae,dlAudio.reset()', 'if(dlMuted=false,dlStats={},dlRecent=[],++ae,dlAudio.reset()')
+    once('function vt(){if(q)return;', 'function vt(){dlPrune(W);if(q)return;')
+    once('dlLater(()=>{if(he&&q&&!k.value)ht(e)},100)', 'dlWait=e;dlLater(()=>{if(he&&q&&!k.value&&dlWait===e)ht(e)},100)')
+    once('dlClip++;n("error","at stores/live.ts:1236"', 'dlClip++;dlCount("failed");n("error","at stores/live.ts:1236"')
+    once('t.volume=.8','t.volume=dlMuted?0:.8')
+    once('e.volume=1','e.volume=dlMuted?0:1')
+    once('o.volume=.4','o.volume=dlMuted?0:.4')
+    once('function Ct(){dlAudio.clear();if(M){try{M.stop(),M.destroy()}catch{}M=null,K=0',
+         'function Ct(){dlAudio.clear();if(M){const old=M;M=null;try{old.stop(),old.destroy()}catch{}K=0')
+    once('i&&r&&t.sendHuifu(i,r)', 'i&&r&&(dlRecent.unshift({name:i,text:r.slice(0,300)}),dlRecent.splice(20),t.sendHuifu(i,r))')
+    once('kind:s,text:String(o.segment_text','kind:s,remaining:o.remaining_ms,text:String(o.segment_text')
+    once('kind:n.kind,segmentText:i', 'kind:n.kind,remaining:n.remaining_ms,segmentText:i')
+    once('mp3:t.url,segment_text:t.segmentText', 'mp3:t.url,remaining_ms:t.remaining,segment_text:t.segmentText')
+    once('deckSnapshot(){void c.value;return he?dlAudio.snapshot(W,pe,F&&!P,q,we):null}', '''deckControl(action,item){
+      if(!he)return;
+      if(action==="mute"){
+        dlMuted=!dlMuted;
+        for(const [player,volume] of [[$,.4],[M,.8],[ye,1]])if(player)try{player.volume=dlMuted?0:volume}catch(_){}
+        return
+      }
+      if(k.value)return;
+      if(action==="insert"){
+        if(W.filter(x=>x.kind==="manual").length>=3)return dlMessage("暂时无法插播","请先播完已添加的插播内容。");
+        W.unshift({kind:"manual",url:item.mp3,text:item.segment_text,serial:++dlSerial});vt()
+      }
+      if(action==="remove"){
+        const index=W.findIndex(x=>x.serial===item.serial);
+        if(index>=0){W.splice(index,1);dlCount("skipped")}
+        else if(item.kind==="main"&&pe&&dlAudio.match(pe,item.serial)){pe=null;me=ve="";dlCount("skipped");Ve()}
+      }
+      if(action==="skip"){
+        if(q){dlWait=null;Ct();q=false}
+        else if(we)$e();
+        else if(F){dlClip++;gt();F=P=false;ge=""}
+        else return;
+        dlCount("skipped");vt()
+      }
+    },deckSnapshot(){void c.value;return he?{...dlAudio.snapshot(W.filter(x=>!x.expires||x.expires>Date.now()),pe,F&&!P,q,we),
+        muted:dlMuted,stats:{...dlStats},recent:dlRecent.slice()}:null}''')
     once(
         "function B(e,t={}){",
         Path(__file__).with_suffix(".js").read_text(encoding="utf-8")
         + "\n" + Path(__file__).with_name("live_deck.js").read_text(encoding="utf-8")
         + "\n" + Path(__file__).with_name("studio_v2.js").read_text(encoding="utf-8")
+        + "\n" + Path(__file__).with_name("advanced.js").read_text(encoding="utf-8")
         + "\nfunction B(e,t={}){",
     )
     return script

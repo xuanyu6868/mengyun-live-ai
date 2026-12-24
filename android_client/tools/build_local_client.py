@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import hashlib
 import os
 import shutil
@@ -24,7 +25,9 @@ PROJECT_DIR = BASE.parent
 PACKAGES_DIR = PROJECT_DIR / "packages"
 BUILD_DIR = PROJECT_DIR / "build"
 DEFAULT_INPUT = PACKAGES_DIR / "dianlan-base.apk"
-DEFAULT_OUTPUT = PACKAGES_DIR / "点蓝智能数字人-梦云本地服务器.apk"
+RELEASE_INPUT = PACKAGES_DIR / "dianlan-mengyun-local-20261224.apk"
+RELEASE_SHA256 = "5db4c11ab4fcc01d6f5ec8b9eb7b05298cf61ac1ff3f6f039eef6490b9ff97e9"
+DEFAULT_OUTPUT = PACKAGES_DIR / "点蓝智能数字人-高级设置-v2.apk"
 BUSINESS_JS = "assets/apps/__UNI__53D40B4/www/app-service.js"
 ORIGINAL_HTTP = "https://wurenzhibo.30k.cc"
 ORIGINAL_WS = "wss://wurenzhibo.30k.cc/ws"
@@ -79,11 +82,13 @@ FLOAT_UI_REPLACEMENTS = (
     ('const e=20,t=280,o=360,i=Math.max(e,vt/mt-t-e),r=Math.max(e,gt/mt-o-e)',
      'const e=20,t=$e.w,o=$e.h,i=Math.max(e,vt/mt-t-e),r=Math.max(e,gt/mt-o-e)'),
 )
-DEFAULT_PASSWORD = "mengyun-local-signing-2026"
 
 
-def run(command: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(command, check=True, text=True, encoding="utf-8", errors="replace", capture_output=True)
+def run(command: list[str], password: str | None = None) -> subprocess.CompletedProcess[str]:
+    env = dict(os.environ)
+    if password is not None:
+        env["DIANLAN_SIGNING_PASSWORD"] = password
+    return subprocess.run(command, env=env, check=True, text=True, encoding="utf-8", errors="replace", capture_output=True)
 
 
 def android_tool(name: str, explicit: str | None) -> Path:
@@ -212,13 +217,13 @@ def ensure_keystore(path: Path, alias: str, password: str) -> None:
             "2048",
             "-validity",
             "10000",
-            "-storepass",
-            password,
-            "-keypass",
-            password,
+            "-storepass:env",
+            "DIANLAN_SIGNING_PASSWORD",
+            "-keypass:env",
+            "DIANLAN_SIGNING_PASSWORD",
             "-dname",
             "CN=Mengyun Local, OU=AI Live, O=Mengyun, C=CN",
-        ]
+        ], password=password
     )
 
 
@@ -230,6 +235,26 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def restore_release(source: Path, destination: Path) -> Path:
+    """Use only the verified 20261224 native shell. Never stack two sets of Web patches."""
+    if sha256(source) != RELEASE_SHA256:
+        return source
+    if destination.resolve() == source.resolve():
+        raise ValueError("还原目录不能覆盖输入包")
+    web = PROJECT_DIR / "source" / "web"
+    with zipfile.ZipFile(source) as src, zipfile.ZipFile(destination, "w", allowZip64=True) as dst:
+        for info in src.infolist():
+            name = info.filename
+            if name == dianlan_theme.CONSOLE_CSS or signature_entry(name):
+                continue
+            if name == BUSINESS_JS or name in dianlan_theme.TARGETS:
+                data = (web / name.removeprefix(dianlan_theme.WWW)).read_bytes()
+            else:
+                data = src.read(info)
+            dst.writestr(copy_info(info), data)
+    return destination
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, default=DEFAULT_INPUT)
@@ -237,21 +262,33 @@ def main() -> None:
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--keystore", type=Path, default=BASE / "mengyun-dianlan.keystore")
     parser.add_argument("--key-alias", default="mengyun")
-    parser.add_argument("--store-pass", default=os.environ.get("DIANLAN_SIGNING_PASSWORD", DEFAULT_PASSWORD))
+    parser.add_argument("--store-pass", default=os.environ.get("DIANLAN_SIGNING_PASSWORD"))
     parser.add_argument("--apksigner")
     parser.add_argument("--zipalign")
     args = parser.parse_args()
 
     source = args.input.resolve()
+    if source == DEFAULT_INPUT.resolve() and not source.exists() and RELEASE_INPUT.is_file():
+        source = RELEASE_INPUT.resolve()
     output = args.output.resolve()
     unsigned = BUILD_DIR / "dianlan-unsigned.apk"
     aligned = BUILD_DIR / "dianlan-aligned.apk"
     if not source.is_file():
         raise FileNotFoundError(source)
+    if not args.store_pass:
+        if not sys.stdin.isatty():
+            raise ValueError("请先通过 DIANLAN_SIGNING_PASSWORD 设置本机签名密码")
+        args.store_pass = getpass.getpass("输入本机签名库密码（不会显示）：")
     if len(args.store_pass) < 6:
         raise ValueError("签名密码至少 6 位")
     output.parent.mkdir(parents=True, exist_ok=True)
     BUILD_DIR.mkdir(parents=True, exist_ok=True)
+    if output in (source, unsigned, aligned):
+        raise ValueError("输出文件请使用新文件名")
+    restored = restore_release(source, BUILD_DIR / "dianlan-restored.apk")
+    if restored != source and not args.keystore.is_file():
+        raise ValueError("覆盖升级需要原 keystore，请在原打包电脑上构建")
+    source = restored
     counts = build_unsigned_client(source, unsigned, args.server)
     ensure_keystore(args.keystore.resolve(), args.key_alias, args.store_pass)
     apksigner = android_tool("apksigner", args.apksigner)
@@ -269,13 +306,13 @@ def main() -> None:
             "--ks-key-alias",
             args.key_alias,
             "--ks-pass",
-            f"pass:{args.store_pass}",
+            "env:DIANLAN_SIGNING_PASSWORD",
             "--key-pass",
-            f"pass:{args.store_pass}",
+            "env:DIANLAN_SIGNING_PASSWORD",
             "--out",
             str(output),
             str(aligned),
-        ]
+        ], password=args.store_pass
     )
     verify = run([str(apksigner), "verify", "--verbose", "--print-certs", str(output)])
     run([str(zipalign), "-c", "-p", "4", str(output)])
@@ -292,7 +329,7 @@ def main() -> None:
             raise RuntimeError("最终 APK 中未找到创建直播任务按钮修复代码")
         if LOG_FUNCTION_FIXED not in final_js:
             raise RuntimeError("最终 APK 中未找到客户端诊断日志转发代码")
-        for marker in ('__definePage("pages/console/console"', "dlHome(", "dlVoiceActions(", "dlDiagnostics(", "dlEnqueue(W,e)", "local/default-voice", "local/library"):
+        for marker in ('__definePage("pages/console/console"', "dlHome(", "dlVoiceActions(", "dlDiagnostics(", "dlEnqueue(W,e)", "dlAdvanced(", "dlLaunch(", "dlRehearse(", "local/default-voice", "local/library"):
             if marker not in final_js:
                 raise RuntimeError("最终 APK 缺少手机联动逻辑 " + marker)
         for label in dianlan_theme.COPY.values():
@@ -309,7 +346,7 @@ def main() -> None:
         f"替换计数: {counts}\n"
         f"SHA-256: {digest}\n"
         f"签名文件: {args.keystore.resolve()}\n"
-        "包名保持 uni.app.dianlan；安装前需卸载原签名版本。\n"
+        "包名保持 uni.app.dianlan。覆盖安装需要与旧版相同的签名。\n"
     )
     (BUILD_DIR / "build_result.txt").write_text(summary, encoding="utf-8")
     print(summary, end="")

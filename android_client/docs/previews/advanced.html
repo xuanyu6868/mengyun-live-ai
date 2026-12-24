@@ -1,0 +1,26 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>点蓝 · 高级设置</title>
+<link rel="stylesheet" href="../../theme/advanced.css">
+<style>*{box-sizing:border-box}body{margin:0;background:#0b121e;color:white;font:15px "Noto Sans CJK SC",sans-serif}main{width:100%;max-width:450px;margin:auto;position:relative;height:100dvh;transform:translateZ(0);overflow:hidden;background:linear-gradient(135deg,#19383c,#172234 32%)}header{padding:24px;font-size:19px;font-weight:600}header span{float:right;color:#70f3ce;font-size:15px}div[role=button]{cursor:pointer}#summary{padding:20px}button{padding:13px;color:#66ebce;background:#1b363f;border:0;border-radius:10px;font:inherit}::-webkit-scrollbar{width:0}</style></head>
+<body><main><header>‹　 直播搭建 <span>点蓝 AI</span></header><div id="summary">试着修改设置，应用后在这里查看结果。</div><div style="padding:20px"><button onclick="openEditor()">高级设置</button></div><div id="app"></div></main>
+<script src="../../tools/advanced.js"></script><script>
+const root=document.querySelector('#app'),ref=value=>({value});
+let model={low:ref(1),high:ref(1),gap:ref(1.5),pitch:ref(0),tone:ref(true),cohost:ref(''),blocked:ref(''),options:{limit:6,ttl:45,smart:true,bridge:true},switches:[{checked:true},{checked:true},{checked:false}],rules:ref(['huifu','huanying','guanzhu','dianzan','baoshi'].map((key,i)=>{
+ const text=['#答案#','欢迎&昵称&，有什么想问的可以打在评论区。','谢谢&昵称&的关注！','谢谢&昵称&的点赞。','现在是@时间@。'][i];
+ return {key,text,default:text,freq:[1,60,60,60,120][i],symbols:['&昵称&',i===0?'#答案#':'@时间@']};
+}))},draft;
+const v={withModifiers:fn=>e=>{e.stopPropagation();fn()},createElementVNode(tag,p,k){
+ const el=document.createElement(tag==='textarea'||tag==='input'?tag:tag==='text'?'span':'div');
+ el.className=p.class;Object.assign(el.style,p.style||{});if(p.role)el.setAttribute('role',p.role);
+ if(p.onClick)el.onclick=e=>{p.onClick(e);if(draft)render()};
+ if(p.onInput){el.value=p.value;el.placeholder=p.placeholder;el.oninput=()=>p.onInput({detail:{value:el.value}})}
+ if(Array.isArray(k))el.append(...k);else if(k)el.textContent=k;
+ return el;
+}};
+function closeEditor(){draft=null;root.replaceChildren()}
+function render(){
+ const scroll=root.querySelector('.ax-body')?.scrollTop||0;
+ root.replaceChildren(dlAdvanced(v,{...draft,cancel:closeEditor,confirm(){model=draft;document.querySelector('#summary').textContent='已应用 · '+model.low.value+'–'+model.high.value+' 倍速 · 间隔 '+model.gap.value+' 秒';closeEditor()}}));
+ root.querySelector('.ax-body').scrollTop=scroll
+}
+function openEditor(){draft=structuredClone(model);draft.ui={tab:0};render()}openEditor()
+</script></body></html>

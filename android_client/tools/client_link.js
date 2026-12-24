@@ -27,6 +27,7 @@ function dlStop() {
   dlActive=null;
   if(current) {try {current.stop()} finally {current.destroy()}}
 }
+function dlOnExit(){s(dlStop)}
 function dlOnShow(callback){r(callback);s(dlStop)}
 async function dlListen(voice,active) {
   const id=voice.id;
@@ -114,13 +115,21 @@ function dlStatusCard(v){
   return v.createElementVNode("view",{class:"dl-panel"},[
     v.createElementVNode("text",{class:"dl-title"},"电脑服务"),
     v.createElementVNode("text",{class:"dl-note"},I),
+    dlButton(v,"更换电脑",dlPair),
     dlButton(v,"音色库与克隆",()=>uni.navigateTo({url:"/pages/voice-clone/voice-clone"}))
   ]);
 }
 // Keep comments FIFO ahead of greetings, likes and time announcements.
 function dlEnqueue(queue,item) {
+  dlPrune(queue);
+  item.serial=++dlSerial;
+  item.expires=Date.now()+Math.min(item.remaining??Infinity,dlPolicy.ttl*1000);
+  if(item.expires<=Date.now()){dlCount("dropped");return}
+  if(item.kind==="huifu"&&queue.filter(x=>x.kind==="huifu").length>=dlPolicy.limit){
+    dlCount("dropped");return
+  }
   if(item.kind==="huifu") {
-    const index=queue.findIndex(entry=>entry.kind!=="huifu");
+    const index=queue.findIndex(entry=>entry.kind!=="huifu"&&entry.kind!=="manual");
     if(index<0)queue.push(item);else queue.splice(index,0,item);
     return;
   }
@@ -143,13 +152,18 @@ function dlAdvance(callback) {
     if(session===dlSession)callback();
   },Math.max(50,dlUntil-Date.now()));
 }
-async function dlImport(script,product,low,high,gap,pitch,tone) {
+async function dlImport(script,product,low,high,gap,pitch,tone,selected) {
   try {
     const lib=await dlPost("local/library",{});
     const entries=[{name:"读取电脑语速、音高、语调和间隔",apply:()=>{
       low.value=high.value=lib.speed;gap.value=lib.interval;pitch.value=lib.pitch;tone.value=lib.inflection;
     }}];
-    if(lib.product_notes) entries.push({name:"读取电脑商品资料",apply:()=>product.value=lib.product_notes});
+    for(const item of lib.products||[])entries.push({name:"商品与问答 · "+item.name,apply:()=>{
+      selected.value=item;product.value=item.notes;
+      const text=item.stages.filter(Boolean).join("\n");
+      if(text)script.value=text;
+    }});
+    if(lib.product_notes) entries.push({name:"读取电脑商品资料",apply:()=>{selected.value=null;product.value=lib.product_notes}});
     lib.scripts.forEach(item=>entries.push({name:item.name+(item.truncated?"（前 5000 字）":""),apply:()=>script.value=item.text}));
     function menu(start){
       const page=entries.slice(start,start+5);
@@ -164,26 +178,6 @@ async function dlImport(script,product,low,high,gap,pitch,tone) {
     menu(0);
   } catch(err){dlMessage("读取失败",err.message)}
 }
-function dlSettings(v,gap,pitch,tone,cohost) {
-  const text=label=>v.createElementVNode("text",{class:"dl-note"},label,1);
-  const step=(ref,label,unit,min,max,amount)=>v.createElementVNode("view",{class:"dl-row"},[
-    text(label+" "+ref.value+unit),
-    dlButton(v,"－",()=>ref.value=Math.max(min,ref.value-amount)),
-    dlButton(v,"＋",()=>ref.value=Math.min(max,ref.value+amount))
-  ]);
-  return v.createElementVNode("view",{class:"dl-panel"},[
-    step(gap,"讲解间隔"," 秒",0,30,0.5),
-    step(pitch,"内置音色音高"," Hz",-40,40,2),
-    dlButton(v,"自然语调 · "+(tone.value?"开":"关"),()=>tone.value=!tone.value),
-    dlButton(v,cohost.value?"编辑助播话术":"填写助播话术",()=>uni.showModal({
-      title:"助播话术",editable:true,content:cohost.value,placeholderText:"留空使用默认衔接语",
-      success:x=>{if(x.confirm)cohost.value=String(x.content||"").trim()}
-    })),
-    text(cohost.value||"选用助播音色后，每段讲解结束时播放衔接语。")
-  ]);
-}
-
-
 // Transfer drafts in memory only. A new room still requires an explicit start.
 let dlDraft=null, dlRunId=null;
 function dlUseScript(text,notes=""){
@@ -247,4 +241,115 @@ async function dlCheckReplies(task_id,dispatch){
   }catch(_){
     // Keep the current audio playing during a temporary network failure.
   }finally{if(dlReplyRequest===ticket)dlReplyRequest=null}
+}
+
+function dlAddress(raw){
+  let value=String(raw||"").trim().replace(/\/$/,"");
+  if(!value.includes("://"))value="http://"+value;
+  const hit=/^(https?):\/\/(localhost|\d{1,3}(?:\.\d{1,3}){3})(?::([0-9]{1,5}))?$/.exec(value);
+  if(!hit||hit[2].split(".").some(n=>Number(n)>255)||hit[3]&&(+hit[3]<1||+hit[3]>65535))return "";
+  return value+(hit[3]?"":":8766");
+}
+function dlOrigin(fallback){
+  try{return dlAddress(uni.getStorageSync("dl_server"))||fallback}catch(_){return fallback}
+}
+function dlBase(){return I}
+function dlPair(){
+  if(dlRunId)return dlMessage("正在直播","结束直播后再更换电脑。");
+  async function apply(raw){
+    const origin=dlAddress(raw);
+    if(!origin)return dlMessage("地址无效","请填写电脑的局域网 IP 和端口，例如 192.168.1.10:8766");
+    if(origin===I)return dlMessage("当前电脑",I);
+    if(!await dlConfirm("连接这台电脑？",origin+"\n请核对电脑工作台显示的地址。更换后需重新登录。"))return;
+    try{
+      D();H().logout();
+      uni.setStorageSync("dl_server",origin);
+      plus.runtime.restart();
+    }catch(_){dlMessage("请重新打开应用","关闭应用后重新打开，登录前请检查电脑地址。")}
+  }
+  const manual=()=>uni.showModal({title:"输入电脑地址",editable:true,placeholderText:I,success:r=>{if(r.confirm)apply(r.content)}});
+  uni.showActionSheet({itemList:["输入电脑 IP 和端口","扫描电脑工作台二维码"],success:r=>{
+    if(!r.tapIndex)return manual();
+    try{uni.scanCode({onlyFromCamera:true,success:m=>apply(m.result),fail:manual})}catch(_){manual()}
+  }});
+}
+async function dlLaunch(data,id){
+  dlStop();
+  const status=await B("/api/local/status",{raw:true,timeout:8000});
+  if(status.code!==1)throw Error(status.msg||"电脑服务未连接");
+  const info=status.data;
+  await dlSocket();
+  if(info.active_task_id&&!info.session_id)throw Error("请先关闭电脑上正在运行的直播");
+  const busy=info.session_id;
+  if(info.public_base_url&&info.public_base_url!==I&&!await dlConfirm("请检查音频地址",
+    "电脑生成的音频使用 "+info.public_base_url+"，与当前连接地址不同。请确认手机可以访问，或先试播。继续开播？"))return {code:0,msg:"已取消开播"};
+  const details=[I,"实时通道已连接 · "+info.voices+" 个音色",info.model_configured?"已配置模型（可在「我的」检测）":"未配置模型，将使用本地话术及问答",
+    data.huashu_youhua.length+" 字 · "+(data.reply_enabled?"评论回复开启":"评论回复关闭")];
+  if(busy)details.push("正在直播："+(info.device||"其他设备")+"，继续将结束原场次。");
+  if(!await dlConfirm(busy?"确认接管直播？":"开播检查",details.join("\n")))return {code:0,msg:"已取消开播"};
+  data.device=uni.getSystemInfoSync().model||"安卓手机";
+  data.takeover_session=busy||null;
+  if(id)data.live_broadcast_config_id=id;
+  const result=await R(id?"/api/project/restart":"/api/project/add",data,{raw:true});
+  if(String(result.code)==="1")dlPolicy={...data.live_options};
+  return result;
+}
+async function dlRehearse(data){
+  if(dlRunId)return dlMessage("正在直播","请结束直播后再试播。");
+  if(dlPlayer)return dlStop();
+  if(!data.text.trim()||!data.live_voice_clone_id)return dlMessage("请先准备试播","填写话术并选择主播音色。");
+  dlStop();
+  const ticket=dlTicket;
+  uni.showLoading({title:"正在合成试播片段",mask:true});
+  try{
+    const clip=await dlPost("local/rehearse",data);
+    if(ticket!==dlTicket)return;
+    const p=dlPlayer=uni.createInnerAudioContext();
+    const end=()=>{if(ticket===dlTicket)dlStop()};
+    p.onEnded(end);
+    p.onError(()=>{if(ticket===dlTicket){end();dlMessage("试播失败","请核对电脑媒体地址和手机音量。")}});
+    p.src=clip.mp3;p.play();setTimeout(end,30000);
+    uni.showToast({title:"再次点击可停止试播",icon:"none"});
+  }catch(e){if(ticket===dlTicket){dlStop();dlMessage("试播失败",e.message)}}
+  finally{uni.hideLoading()}
+}
+let dlPolicy={limit:6,ttl:45},dlSerial=0,dlStats={},dlRecent=[];
+function dlCount(event){
+  dlStats[event]=(dlStats[event]||0)+1;
+  if(dlRunId)B("/api/local/playback",{raw:true,method:"POST",timeout:5000,headers:{"Content-Type":"application/json"},
+    data:{event,session_id:dlRunId,receipt:Date.now()+"-"+(++dlSerial)}}).catch(()=>{});
+}
+function dlPrune(queue){
+  for(let i=queue.length-1;i>=0;i--)if(queue[i].expires<=Date.now()){queue.splice(i,1);dlCount("dropped")}
+}
+function dlSpeak(live,comment){
+  const session_id=dlRunId;
+  uni.showModal({title:comment?"回复 "+comment.name:"手动插播",editable:true,placeholderText:comment?.text||"输入要播出的内容，最多 300 字",
+    success:async({confirm,content})=>{
+      const text=String(content||"").trim();
+      if(!confirm||!text||session_id!==dlRunId)return;
+      if(text.length>300||live.userPaused)return dlMessage("暂不能插播","请检查字数并确保直播未暂停。");
+      try{
+        const clip=await dlPost("local/insert",{session_id,text});
+        if(session_id===dlRunId&&!live.userPaused)live.deckControl("insert",clip);
+      }catch(e){dlMessage("插播失败",e.message)}
+    }});
+}
+async function dlVoiceMenu(){
+  const session_id=dlRunId;
+  try{
+    const voices=await Bt(1,100);
+    function page(offset){
+      const part=voices.slice(offset,offset+5),labels=part.map(v=>v.name);
+      if(voices.length>offset+5)labels.push("下一页");
+      uni.showActionSheet({itemList:labels,success:async({tapIndex})=>{
+        if(tapIndex===part.length)return page(offset+5);
+        try{
+          const result=await dlPost("local/voice",{id:part[tapIndex].id,session_id});
+          dlMessage("本场主播已切换",result.name+" 将用于新合成的讲解，已排队的音频保持原音色。");
+        }catch(e){dlMessage("切换失败",e.message)}
+      }});
+    }
+    page(0);
+  }catch(e){dlMessage("读取音色失败",e.message)}
 }

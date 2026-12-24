@@ -56,6 +56,11 @@ def answer(question, config, project, recent, previous, qa_path, chat):
     for key in ("anchor", "reply_style", "product_notes", "strategy"):
         if project.get(key) not in (None, ""):
             cfg[key] = project[key]
+    cfg["prior"] = project.get("prior", "")
+    pairs = project.get("product", {}).get("qa", {})
+    for key in sorted(pairs, key=len, reverse=True):
+        if _key(key) and _key(key) == _key(question):
+            return pairs[key]
     mode = str(cfg.get("strategy", 0))
     if mode != "2":
         local = local_answer(qa_path, question, previous)
@@ -104,13 +109,15 @@ class ScriptCycle:
 
     def __init__(self, project):
         self.lines = script_lines(project.get("huashu_youhua") or project.get("huashu"))
+        stages = (project.get("product") or {}).get("stages") or []
+        self.locked = set(script_lines(stages[2])) if len(stages) == 5 and stages[2] else set()
         self.cursor = 0
         self.recent = deque(maxlen=24)
 
     def take(self, cfg, chat, rewrite, original_only=False):
         turn, index = divmod(self.cursor, len(self.lines))
         original = self.lines[index]
-        if not turn or original_only:
+        if not turn or original_only or original in self.locked:
             return original
         recent = [_key(line) for line in self.recent]
         if rewrite and cfg.get("key"):

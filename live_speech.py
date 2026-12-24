@@ -73,6 +73,7 @@ def reply_prompt(question, cfg, spoken="", previous=""):
             "商品资料": cfg.get("product_notes", "")[:2000],
             "刚才的口播": spoken[-200:],
             "上一条回复（仅用于避免重复措辞）": previous[:80],
+            "同一观众刚才的问题（仅供追问参考）": cfg.get("prior", "")[:150],
             "观众评论": question[:200],
         },
         ensure_ascii=False,

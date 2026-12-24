@@ -77,6 +77,13 @@ function dlConsolePage(v){
      if(key==="sheet"){state.sheet=value;if(value==="settings")state.address=live.liveId||""}
      if(key==="read"){state.back=state.sheet==="queue";state.read=value;state.sheet="read"}
      if(key==="address")state.address=value;
+     if(key==="voice")return dlVoiceMenu();
+     if(key==="speak")return dlSpeak(live,value);
+     if(["mute","skip","remove"].includes(key)){
+       live.deckControl(key,value);
+       state.sheet=key==="remove"?"queue":"";
+       return
+     }
      if(key==="simulate")return dlSimulate(live);
      if(key==="connect"){
        if(busy)return;

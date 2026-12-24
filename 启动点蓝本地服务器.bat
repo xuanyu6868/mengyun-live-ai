@@ -11,7 +11,7 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
-"%PYTHON%" -c "import fastapi,uvicorn,websockets,multipart,httpx,PySide6,edge_tts,PIL,imageio_ffmpeg" >nul 2>&1
+"%PYTHON%" -c "import fastapi,uvicorn,websockets,multipart,httpx,PySide6,edge_tts,PIL,imageio_ffmpeg,qrcode" >nul 2>&1
 if errorlevel 1 (
     echo 首次运行将创建项目虚拟环境并安装所需组件，请保持网络连接。
     if not exist ".venv\Scripts\python.exe" (

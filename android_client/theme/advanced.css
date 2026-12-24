@@ -1,0 +1,51 @@
+.ax-overlay,.ax-shade{position:fixed;inset:0;z-index:1200}
+.ax-overlay{font-family:inherit;line-height:1.45;color:#f2f6ff;font-size:15px;text-align:left}
+.ax-overlay *{box-sizing:border-box}
+.ax-shade{background:rgba(2,6,13,.76)}
+.ax-sheet{position:absolute;z-index:1201;inset:auto 0 0;background:#101722;border:1px solid #28364b;border-radius:26px 26px 0 0;display:flex;flex-direction:column;height:89vh;overflow:hidden;padding-top:5px}
+.ax-sheet:before{content:"";align-self:center;background:#445067;width:39px;height:4px;border-radius:2px;margin:4px 0}
+.ax-head,.ax-lead,.ax-close,.ax-mark,.ax-tabs,.ax-tab,.ax-row,.ax-adjust,.ax-smallHead,.ax-choices,.ax-chip,.ax-key,.ax-insert,.ax-sample,.ax-foot,.ax-cancel,.ax-save,.ax-switchHit{display:flex;align-items:center}
+.ax-head,.ax-smallHead,.ax-row,.ax-sample{justify-content:space-between;gap:8px}
+.ax-head{padding:7px 16px 13px 19px}
+.ax-title{font-size:21px;font-weight:700;letter-spacing:.6px}
+.ax-lead,.ax-save{gap:10px}
+.ax-close,.ax-mark,.ax-tab,.ax-key,.ax-chip,.ax-insert,.ax-cancel,.ax-save{justify-content:center}
+.ax-mark,.ax-close{width:36px;height:36px;border-radius:12px;background:#183939}
+.ax-close{background:#1e293a;filter:grayscale(1)}
+.ax-glyph{width:20px;height:20px;flex:none;background-position:center;background-size:contain;background-repeat:no-repeat}
+.ax-tabs{padding:4px;margin:0 16px 4px;background:#090f19;border:1px solid #223047;border-radius:16px}
+.ax-tab{flex:1;gap:7px;font-weight:600;border-radius:12px;color:#99a9c2;height:42px}
+.ax-tab:not(.active) .ax-glyph{filter:grayscale(1);opacity:.64}
+.ax-tab.active{color:#7af2d4;background:#183938;box-shadow:inset 0 0 0 1px #275450}
+.ax-body{flex:1;min-height:0;height:0;overflow-y:auto}
+.ax-card{margin:12px 16px;padding:15px;background:#182231;border:1px solid #28364a;border-radius:18px}
+.ax-stack{flex:1;min-width:0}
+.ax-name,.ax-note,.ax-error{display:block}
+.ax-name{font-size:16px;font-weight:600;color:#f0f5ff}
+.ax-note{font-size:12px;color:#a5b5cc;line-height:1.6;margin-top:4px}
+.ax-row+.ax-row,.ax-choices+.ax-row,.ax-stack+.ax-row{margin-top:14px;padding-top:14px;border-top:1px solid #293649}
+.ax-accent,.ax-reset{color:#77efd2;font-size:14px;font-weight:600}
+.ax-reset{padding:8px 0}
+.ax-choices{flex-wrap:wrap;gap:6px;margin:13px 0 3px}
+.ax-chip,.ax-insert{padding:0 4px;flex:auto;min-height:37px;border-radius:10px;background:#222f42;color:#c5d2e5;font-size:13px}
+.ax-chip.sel,.ax-insert{color:#79f4d4;background:#143b38;box-shadow:inset 0 0 0 1px #306357}
+.ax-adjust{flex:none;background:#0f1724;border-radius:12px;padding:3px}
+.ax-key{background:#26364b;min-width:34px;height:34px;color:#cdd9e9;border-radius:9px;font-size:18px}
+.ax-num{font-size:14px;font-weight:600;min-width:62px;text-align:center;padding:0 4px;font-variant-numeric:tabular-nums}
+.ax-toggle{width:44px;height:26px;border-radius:15px;background:#455269;padding:3px}
+.ax-dot{background:#d8e0ee;width:20px;height:20px;border-radius:50%}
+.ax-toggle.yes{background:#63e9c7}.ax-toggle.yes .ax-dot{margin-left:18px;background:#10352d}
+.ax-switchHit{height:40px}
+.ax-sample{background:#111b29;border-radius:11px;margin-top:12px;padding:12px}
+.ax-example{flex:1;color:#bdcdeb;font-size:14px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.ax-sample .ax-glyph{width:16px}
+.ax-smallHead:not(:first-child){margin-top:10px}
+.ax-area,.ax-custom{display:block;color:#eaf1fd;background:#0d1521;font-size:15px;font-family:inherit;line-height:1.65;padding:12px;width:100%;height:126px;border:1px solid #33455e;border-radius:12px;margin:10px 0;resize:none}
+.ax-custom{height:46px}
+.ax-foot{flex:none;gap:12px;padding:12px 16px calc(16px + env(safe-area-inset-bottom));border-top:1px solid #263346;background:#111b29}
+.ax-cancel,.ax-save{height:48px;background:#253246;font-size:16px;font-weight:600;border-radius:14px;flex:1}
+.ax-save{flex:2;color:#062920;background:linear-gradient(115deg,#79f4d2,#4ee1c4)}
+.ax-save .ax-glyph{filter:brightness(.18)}
+.ax-error{color:#ffabb2;padding:6px 18px;font-size:13px}
+.ax-overlay [role=button]:active{opacity:.74}
+@media(max-width:350px){.ax-card{padding:12px;margin:10px}.ax-num{min-width:50px}.ax-adjust{padding:2px}.ax-note{font-size:11px}.ax-chip{font-size:12px}}

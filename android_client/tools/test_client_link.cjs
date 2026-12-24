@@ -65,7 +65,7 @@ async function realStore(){
   const test=vm.createContext({...ctx,e:{...vue,watch:noop},C:(name,setup)=>setup(),Tt:'position',V:{clearBillingBan:noop},ee:()=>socket,Ae:()=>bridge,
     setTimeout:timer,setInterval:timer,clearInterval:id=>jobs.delete(id),clearTimeout:id=>jobs.delete(id),
     uni:{...ctx.uni,setKeepScreenOn:noop,getBackgroundAudioManager:()=>background,createInnerAudioContext:track},
-    B:async(path,opts)=>{requests.push([path,opts.data]);return {code:1}},
+    B:async(path,opts)=>{if(path.endsWith("/playback"))return {code:1};requests.push([path,opts.data]);return {code:1}},
     R:async()=>({code:1,data:{kind:'huifu',segment_text:'断线回复',mp3:'http://local/reply'}})});
   vm.runInContext(src.slice(start,end),test);
   const live=vm.runInContext(src.slice(a,b)+';Vt',test);
@@ -95,6 +95,20 @@ async function realStore(){
   assert.equal(live.deckSnapshot().current.text,'回复二');
   tracks.at(-1).handlers.Ended();
   assert.equal(live.deckSnapshot().current.text,'先讲解');
+  assert.equal(live.aiReplyCount.value,2);
+  live.setInterruptImmediately(false);
+  push('huifu_result','不想播');
+  live.deckControl("remove",live.deckSnapshot().items[0]);
+  assert.equal(live.deckSnapshot().items.length,0);
+  live.deckControl("insert",{mp3:"http://local/manual",segment_text:"手动内容"});
+  assert.equal(live.deckSnapshot().items[0].kind,"manual");
+  live.deckControl("skip");
+  assert.equal(live.deckSnapshot().current.text,"手动内容");
+  tracks.at(-1).handlers.Error({});
+  assert.equal(live.deckSnapshot().stats.failed,1);
+  assert.equal(live.aiReplyCount.value,2);
+  live.deckControl('mute');assert.equal(background.volume,0);
+  live.deckControl('mute');assert.equal(background.volume,.4);
   live.setBaoshiFreq(0);await live.toggleDanmu(true);
   assert.ok(open&&close);
   live.setBaoshiFreq(60);await live.toggleDanmu(false);await live.toggleDanmu(true);
@@ -108,7 +122,7 @@ async function realStore(){
   live.setTaskId(22);await live.startLive();flush(3000);
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(live.deckSnapshot().current.kind,'huifu');
-  assert.equal(live.aiReplyCount.value,1);
+  assert.equal(live.aiReplyCount.value,0);
   receive({event:'live.stopped',session_id:'first'});assert.ok(live.deckIsRunning());
   await receive({event:'live.stopped',session_id:'second'});
   assert.equal(live.deckIsRunning(),false);
@@ -163,7 +177,29 @@ async function draftAndComments(){
 
 async function main(){
   await realStore();
+  ctx.dlSocket=async()=>true;
+  const network=ctx.B;
+  ctx.B=async(path,opts)=>path==="/api/local/status"?{code:1,data:{voices:4}}:network(path,opts);
+  const modal=ctx.uni.showModal;
+  ctx.uni.showModal=m=>m.title==="开播检查"?m.success({confirm:true}):modal(m);
   await draftAndComments();
+  assert.equal(ctx.dlAddress("192.168.1.9"),"http://192.168.1.9:8766");
+  assert.equal(ctx.dlAddress("http://10.0.0.2:8000/"),"http://10.0.0.2:8000");
+  for(const address of ["http://user@10.1.1.1","12.3.4.600","127.0.0.1:70000","http://10.0.0.1/path"])assert.equal(ctx.dlAddress(address),"");
+  const limited=[];
+  for(let i=0;i<8;i++)ctx.dlEnqueue(limited,{kind:"huifu",remaining:2000});
+  assert.equal(limited.length,6);
+  limited[0].expires=0;ctx.dlPrune(limited);assert.equal(limited.length,5);
+  const savedModal=ctx.uni.showModal,savedB=ctx.B;
+  ctx.B=async()=>({code:1,data:{active_task_id:21,session_id:"busy",device:"甲手机"}});
+  ctx.uni.showModal=m=>m.success({confirm:false});
+  const prompt={huashu_youhua:"测试",live_options:{limit:6,ttl:45}};
+  assert.equal((await ctx.dlLaunch(prompt,21)).code,0);
+  assert.equal(prompt.takeover_session,undefined);
+  ctx.uni.showModal=m=>m.success({confirm:true});
+  await ctx.dlLaunch(prompt,21);
+  assert.equal(requests.pop().data.takeover_session,"busy");
+  ctx.B=savedB;ctx.uni.showModal=savedModal;
   const queue=[];
   for(const [kind,id] of [["huanying",0],["huifu",1],["baoshi",2],["huifu",3],["huifu",4],["huanying",5]]) {
     ctx.dlEnqueue(queue,{kind,id});
@@ -184,15 +220,27 @@ async function main(){
   await hooks.load({mode:"edit",task_id:21});
   hooks.mounted();
   tree().filter(t=>t.props?.class==="config-item")[1].props.onClick();
-  assert.ok(tree().some(t=>t.child==="讲解间隔 2 秒"));
-  assert.ok(tree().some(t=>t.child==="内置音色音高 6 Hz"));
-  assert.ok(tree().some(t=>t.child==="自然语调 · 关"));
-  tree().find(t=>t.props?.class==="dl-button" && t.child[0].child==="＋").props.onClick();
-  assert.ok(tree().some(t=>t.child==="讲解间隔 2.5 秒"));
-  tree().find(t=>t.props?.class==="adv-btn adv-btn-cancel").props.onClick();
+  const ax=c=>tree().filter(t=>t.props?.class?.split(" ").includes("ax-"+c));
+  const values=()=>ax("num").map(t=>t.child);
+  assert.ok(values().includes("2 秒")&&values().includes("6 Hz"));
+  assert.equal(ax("toggle")[0].props.class,"ax-toggle");
+  ax("key").at(-3).props.onClick();
+  assert.ok(values().includes("2.5 秒"));
+  ax("tab")[1].props.onClick();
+  assert.equal(ax("sample").length,4);
+  ax("sample")[0].props.onClick();
+  ax("area")[0].props.onInput({detail:{value:"缺少答案"}});
+  ax("save")[0].props.onClick();
+  assert.ok(ax("error")[0].child.includes("答案"));
+  ax("insert")[2].props.onClick();
+  ax("tab")[2].props.onClick();
+  ax("area")[0].props.onInput({detail:{value:"单"}});
+  ax("save")[0].props.onClick();
+  assert.ok(ax("error")[0].child.includes("两个字"));
+  ax("cancel")[0].props.onClick();
   tree().filter(t=>t.props?.class==="config-item")[1].props.onClick();
-  assert.ok(tree().some(t=>t.child==="讲解间隔 2 秒"));
-  tree().find(t=>t.props?.class==="adv-btn adv-btn-confirm").props.onClick();
+  assert.ok(values().includes("2 秒"));
+  ax("save")[0].props.onClick();
   await tree().find(t=>t.props?.class==="create-btn").props.onClick();
   assert.deepEqual(messages,[]);
   const {path,data}=requests.pop();
