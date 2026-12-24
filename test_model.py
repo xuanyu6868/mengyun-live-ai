@@ -71,6 +71,7 @@ class ModelTest(unittest.TestCase):
             CONFIG_PATH=root / "user" / "settings.json",
             QA_JSON=root / "qa.json",
             detect_proxy=lambda: "",
+            DANMU_PORT=0,
         )
         paths.start()
         self.addCleanup(paths.stop)

@@ -3,21 +3,23 @@
 import asyncio
 import json
 import os
+import queue
 import random
 import re
 import socket
 import subprocess
 import sys
 import threading
-import queue
 import time
 import urllib.parse
 import urllib.request
+from collections import deque
+from dataclasses import dataclass
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+from PySide6.QtMultimedia import QAudioOutput, QMediaDevices, QMediaPlayer
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -27,6 +29,13 @@ from PySide6.QtWidgets import (
     QMessageBox,
 )
 
+from live_speech import (
+    fallback_reply,
+    prosody,
+    reply_prompt,
+    script_parts,
+    spoken_reply,
+)
 from model_service import ai_chat, probe_model, validate_model
 from preferences import config_path, read_settings, restore_settings, update_settings
 from studio import EVENTS, VOICE_LABELS, Studio, combo, confirm_row, settings_dialog
@@ -38,6 +47,7 @@ OUT_AUDIO = BASE / "out" / "audio_cache"
 OUT_AUDIO.mkdir(parents=True, exist_ok=True)
 CONFIG_PATH = config_path()
 QA_JSON = DATA / "问答库.json"
+DANMU_PORT = 8765
 
 VOICES = [
     "zh-CN-XiaoxiaoNeural",
@@ -93,15 +103,15 @@ def detect_local_proxy():
     return ""
 
 
-def tts_save(text, voice_idx, speed, proxy, path):
+def tts_save(text, voice_idx, cfg, path):
     """edge-tts 合成(独立线程里跑)"""
     import edge_tts
 
     voice = VOICES[voice_idx % len(VOICES)]
-    rate = speed if speed else "+0%"
-    kw = {"rate": rate}
-    if proxy:
-        kw["proxy"] = proxy
+    rate, pitch = prosody(text, cfg)
+    kw = {"rate": f"{rate:+d}%", "pitch": f"{pitch:+d}Hz"}
+    if cfg.get("proxy"):
+        kw["proxy"] = cfg["proxy"]
     tts = edge_tts.Communicate(text, voice, **kw)
     asyncio.run(tts.save(str(path)))
 
@@ -118,6 +128,7 @@ def sovits_save(text, cfg, path):
         "prompt_text": cfg["sovits_prompt"],
         "prompt_lang": "zh",
         "media_type": "wav",
+        "speed_factor": max(0.5, min(2.0, 1 + prosody(text, cfg)[0] / 100)),
         "top_k": 15,
         "top_p": 1,
         "temperature": 1,
@@ -159,6 +170,15 @@ class Jobs(QObject):
         callback(result, error)
 
 
+@dataclass
+class Clip:
+    text: str
+    path: Path
+    kind: str
+    more: bool = False
+    fallback: bool = False
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -179,10 +199,19 @@ class MainWindow(QMainWindow):
         self.hs_queue = []
         self.msg_queue = []
         self.play_queue = []
+        self.parts = deque()
+        self.spoken = ""
+        self.last_more = False
+        self.previous_reply = ""
+        self.reply_busy = False
+        self.reply_started = 0
+        self.reply_id = 0
+        self.job_id = 0
+        self.continuing = False
         self.last_event = {}
-        self.generation = 0
         self.preview_id = 0
         self.busy = False
+        self.busy_since = 0
         self.started = None
         self.elapsed = 0
         self.next_play = self.next_job = 0
@@ -193,6 +222,12 @@ class MainWindow(QMainWindow):
         self.player = QMediaPlayer(self)
         self.output = QAudioOutput(self)
         self.player.setAudioOutput(self.output)
+        self.devices = QMediaDevices(self)
+        self.populate_devices()
+        self.devices.audioOutputsChanged.connect(self.populate_devices)
+        u.output_device.currentIndexChanged.connect(self.apply_output)
+        u.volume.valueChanged.connect(self.apply_output)
+        u.reset_voice.clicked.connect(self.reset_voice)
         self.player.playbackStateChanged.connect(self.play_state)
         self.player.errorOccurred.connect(self.audio_error)
 
@@ -230,7 +265,8 @@ class MainWindow(QMainWindow):
         u.prompt.returnPressed.connect(self.revise)
         u.use.clicked.connect(self.use_result)
         u.copy.clicked.connect(self.copy_result)
-        u.chat_clear.clicked.connect(u.chat.clear)
+        self.preview_reply = ""
+        u.chat_clear.clicked.connect(self.clear_chat)
         u.send.clicked.connect(self.chat)
         u.query.returnPressed.connect(self.chat)
 
@@ -274,8 +310,11 @@ class MainWindow(QMainWindow):
         u.reset.clicked.connect(self.clear_all)
         self.tick_timer = QTimer(self)
         self.tick_timer.timeout.connect(self.on_tick)
-        self.tick_timer.start(250)
-        self._danmu_inbox = queue.Queue()
+        self.tick_timer.start(100)
+        self._danmu_inbox = queue.Queue(maxsize=128)
+        self._danmu_timer = QTimer(self)
+        self._danmu_timer.timeout.connect(self._poll_danmu_inbox)
+        self._danmu_server = None
         self.start_danmu_http()
         self.refresh_questions()
         self.load_files()
@@ -445,9 +484,9 @@ class MainWindow(QMainWindow):
         u.model.setText(self.cfg.get("model", "") if active else "本地模板")
         u.model_name.setText(u.model.text())
         u.ai_info.setText(
-            "使用已配置的模型生成直播回复。"
+            "模型会收到评论、商品资料及最近口播。"
             if active
-            else "尚未配置 API Key，当前使用示例回复。可在模型设置中连接 AI 服务。"
+            else "未连接模型，使用本地回复。连接后会发送评论、商品资料及最近口播。"
         )
         u.source.setText(
             "根据商品信息生成约 30 秒的口播。"
@@ -455,7 +494,9 @@ class MainWindow(QMainWindow):
         )
 
     def save_anchor(self):
-        if self.persist("主播名已保存", anchor=self.ui.anchor.text().strip()):
+        if len(self.ui.product_notes.toPlainText().strip()) > 600:
+            return self.status("商品资料超过 600 字，请精简后再保存")
+        if self.persist("回复设置已保存", **self.reply_config()):
             self.update_model()
 
     # 话术库
@@ -482,6 +523,7 @@ class MainWindow(QMainWindow):
         self.refresh_queues()
 
     def prepare_scripts(self):
+        self.parts.clear()
         self.hs_queue = [(v.strip(), k) for k, v in self.scripts.items() if v.strip()]
 
     def filter_files(self, text):
@@ -671,6 +713,34 @@ class MainWindow(QMainWindow):
             QApplication.clipboard().setText(self.ui.result.toPlainText())
             self.status("已复制口播草稿")
 
+    def reply_config(self):
+        return {
+            "anchor": self.ui.anchor.text().strip(),
+            "reply_style": self.ui.reply_style.currentText(),
+            "product_notes": self.ui.product_notes.toPlainText().strip()[:600],
+        }
+
+    def make_reply(self, question, cfg, previous):
+        """Take a snapshot on the UI thread. Only the model call runs off-thread."""
+        mode = self.ui.strategy.currentIndex()
+        local = self.qa_match(question) if mode != 2 else None
+        if local:
+            return lambda: local
+        fallback = fallback_reply(question, previous)
+        if mode == 1 or not cfg.get("key"):
+            return lambda: fallback
+        prompt = reply_prompt(question, cfg, self.spoken, previous)
+
+        def generate():
+            answer = ai_chat(prompt, cfg, timeout=6)
+            return spoken_reply(answer) or fallback
+
+        return generate
+
+    def clear_chat(self):
+        self.ui.chat.clear()
+        self.preview_reply = ""
+
     def chat(self):
         u = self.ui
         q = u.query.text().strip()
@@ -678,21 +748,20 @@ class MainWindow(QMainWindow):
             return
         u.query.clear()
         u.chat.appendPlainText("观众   " + q + "\n")
+        cfg = dict(self.cfg, **self.reply_config())
+        previous = self.preview_reply
+        u.send.setEnabled(False)
 
-        def receive(ans):
-            name = u.anchor.text() or "主播"
+        def receive(ans, error):
+            u.send.setEnabled(True)
+            if not u.chat.toPlainText():
+                return
+            self.preview_reply = ans or fallback_reply(q, previous)
             u.chat.appendPlainText(
-                name
-                + "   "
-                + (ans or "（示例）谢谢你的提问，可以告诉我你想了解哪款商品吗？")
-                + "\n"
+                (cfg["anchor"] or "主播") + "   " + self.preview_reply + "\n"
             )
 
-        self.request(
-            [u.send],
-            f"你是带货主播{u.anchor.text()}，用一句简短口语回答观众：{q}",
-            receive,
-        )
+        self.jobs.run(self.make_reply(q, cfg, previous), receive)
 
     # 音色和模拟消息
     def voice_idx(self):
@@ -709,8 +778,54 @@ class MainWindow(QMainWindow):
             w.setStyleSheet(
                 f"QWidget#voiceRow {{background:{bg};border:1px solid {border};border-radius:10px;}}"
             )
-        u.speed.setEnabled(idx != 4)
-        u.proxy.setEnabled(idx != 4)
+        u.pitch.setEnabled(idx != 4)
+        u.speed.setRange(*((-50, 100) if idx == 4 else (-90, 200)))
+        u.voice_hint.setText(
+            "克隆音色按句调整语速，音高由参考录音决定。请用无回声、语调自然的干声。"
+            if idx == 4
+            else "语速、音高设为 0 即为原声。自然语调按问句、感叹句微调语速和音高。"
+        )
+
+    def populate_devices(self):
+        box = self.ui.output_device
+        selected = (
+            box.currentData() if box.count() else self.cfg.get("output_device", "")
+        )
+        box.blockSignals(True)
+        box.clear()
+        box.addItem("跟随系统默认设备", "")
+        for device in QMediaDevices.audioOutputs():
+            box.addItem(device.description(), bytes(device.id()).hex())
+        index = box.findData(selected)
+        if index < 0:
+            box.addItem("设备离线 · 暂用系统默认", selected)
+            index = box.count() - 1
+        box.setCurrentIndex(index)
+        box.blockSignals(False)
+        self.apply_output()
+
+    def apply_output(self):
+        box = self.ui.output_device
+        box.setToolTip(box.currentText())
+        target = next(
+            (
+                d
+                for d in QMediaDevices.audioOutputs()
+                if bytes(d.id()).hex() == box.currentData()
+            ),
+            QMediaDevices.defaultAudioOutput(),
+        )
+        if target.id() != self.output.device().id():
+            self.output.setDevice(target)
+        self.output.setVolume(self.ui.volume.value() / 100)
+
+    def reset_voice(self):
+        u = self.ui
+        u.speed.setValue(0)
+        u.pitch.setValue(0)
+        u.volume.setValue(85)
+        u.inflection.setChecked(True)
+        self.status("调节参数已重置，点击保存音色可保留设置")
 
     def clone_dialog(self):
         d, l = settings_dialog(self, "克隆音色设置")
@@ -748,6 +863,10 @@ class MainWindow(QMainWindow):
             self.cfg,
             voice=self.voice_idx(),
             speed=f"{self.ui.speed.value():+d}%",
+            pitch=self.ui.pitch.value(),
+            volume=self.ui.volume.value(),
+            inflection=self.ui.inflection.isChecked(),
+            output_device=self.ui.output_device.currentData(),
             proxy=self.ui.proxy.text().strip(),
         )
 
@@ -755,9 +874,18 @@ class MainWindow(QMainWindow):
         cfg = self.voice_config()
         self.persist(
             "已保存音色和语音参数",
-            voice=cfg["voice"],
-            speed=cfg["speed"],
-            proxy=cfg["proxy"],
+            **{
+                k: cfg[k]
+                for k in (
+                    "voice",
+                    "speed",
+                    "pitch",
+                    "volume",
+                    "inflection",
+                    "proxy",
+                    "output_device",
+                )
+            },
         )
 
     def voice_test(self, idx):
@@ -775,7 +903,12 @@ class MainWindow(QMainWindow):
                 return
             if error:
                 return self.status("试听失败，请检查语音服务或代理。" + str(error))
-            self.status("正在试听 · " + VOICE_LABELS[idx])
+            label = (
+                "克隆失败，正在试听备用音色 · 晓晓"
+                if idx == 4 and path.suffix == ".mp3"
+                else "正在试听 · " + VOICE_LABELS[idx]
+            )
+            self.status(label)
             self.play(path)
 
         self.jobs.run(lambda: synthesize(text, cfg), ready)
@@ -823,6 +956,12 @@ class MainWindow(QMainWindow):
             self.ui.dm_status.setText("未填直播间链接, 未启动真实弹幕")
 
     def dm_start_collector(self, url, manual=False):
+        if self._danmu_server is None:
+            self.start_danmu_http()
+            if self._danmu_server is None:
+                self.ui.dm_status.setText("端口占用")
+                self.status("本地端口 8765 已被占用，未启动采集")
+                return
         proc = getattr(self, "_dm_proc", None)
         if proc is not None and proc.poll() is None:
             self.ui.dm_status.setText("采集中 · " + url)
@@ -854,10 +993,6 @@ class MainWindow(QMainWindow):
                 self.ui.dm_status.setText("已停止采集")
         self._dm_proc = None
 
-    def closeEvent(self, event):
-        self.dm_stop_collector()
-        super().closeEvent(event)
-
     def start_danmu_http(self):
         """本地弹幕接收接口: POST http://127.0.0.1:8765/danmu {"user","type","content"}"""
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -867,44 +1002,63 @@ class MainWindow(QMainWindow):
         class H(BaseHTTPRequestHandler):
             def do_POST(self):
                 if self.path.split("?")[0] not in ("/danmu", "/push"):
-                    self.send_response(404); self.end_headers(); return
+                    self.send_response(404)
+                    self.end_headers()
+                    return
                 try:
                     n = int(self.headers.get("Content-Length", 0))
+                    if not 0 < n <= 16384:
+                        self.send_error(413)
+                        return
                     data = json.loads(self.rfile.read(n).decode("utf-8"))
-                    inbox.put((str(data.get("user", ""))[:40], str(data.get("type", "comment")), str(data.get("content", ""))[:200]))
+                    inbox.put_nowait(
+                        (
+                            str(data.get("user", ""))[:40],
+                            str(data.get("type", "comment")),
+                            str(data.get("content", ""))[:200],
+                        )
+                    )
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
                     self.end_headers()
                     self.wfile.write(b'{"ok":true}')
+                except queue.Full:
+                    self.send_error(429)
                 except Exception as e:
-                    self.send_response(400); self.end_headers(); self.wfile.write(str(e).encode())
+                    self.send_response(400)
+                    self.end_headers()
+                    self.wfile.write(str(e).encode())
 
             def do_GET(self):
                 if self.path.split("?")[0] == "/health":
-                    self.send_response(200); self.end_headers(); self.wfile.write(b"ok")
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b"ok")
                 else:
-                    self.send_response(404); self.end_headers()
+                    self.send_response(404)
+                    self.end_headers()
 
             def log_message(self, *a):
                 pass
 
         try:
-            srv = ThreadingHTTPServer(("127.0.0.1", 8765), H)
-            threading.Thread(target=srv.serve_forever, daemon=True).start()
-            self._danmu_timer = QTimer(self)
-            self._danmu_timer.timeout.connect(self._poll_danmu_inbox)
-            self._danmu_timer.start(400)
-            self.status("真实弹幕接口已就绪 127.0.0.1:8765")
+            srv = ThreadingHTTPServer(("127.0.0.1", DANMU_PORT), H)
+            self._danmu_server = srv
+            threading.Thread(
+                target=srv.serve_forever, args=(0.05,), daemon=True
+            ).start()
+            self._danmu_timer.start(100)
+            self.status(f"真实弹幕接口已就绪 127.0.0.1:{srv.server_port}")
         except OSError as e:
-            print("弹幕接口端口8765启动失败:", e)
+            print(f"弹幕接口端口{DANMU_PORT}启动失败", e)
 
     def _poll_danmu_inbox(self):
         now = time.monotonic()
         seen = getattr(self, "_dm_recent", None)
         if seen is None:
             seen = self._dm_recent = {}
-        last_push = getattr(self, "_dm_last_push", 0.0)
-        for _ in range(3):
+        last_push = getattr(self, "_dm_last_push", -1e9)
+        for _ in range(32):
             try:
                 user, dtype, content = self._danmu_inbox.get_nowait()
             except queue.Empty:
@@ -916,16 +1070,15 @@ class MainWindow(QMainWindow):
             key = (user, content, dtype)
             if now - seen.get(key, -1e9) < 15:
                 continue  # 15秒内重复弹幕忽略
-            # 全局限流: 两次入队至少间隔1.5秒, 防止瞬间塞满
-            if now - last_push < 1.5:
+            # 欢迎、点赞等共用冷却时间，评论只遵循自己的接收间隔。
+            if dtype != "comment" and now - last_push < 1.5:
                 continue
-            if len(self.msg_queue) >= 8:
-                continue
-            seen[key] = now
-            last_push = now
-            if len(seen) > 500:
-                self._dm_recent = {k: v for k, v in seen.items() if now - v < 60}
-            self.push_danmu(user, dtype, content)
+            if self.push_danmu(user, dtype, content):
+                seen[key] = now
+                if dtype != "comment":
+                    last_push = now
+        if len(seen) > 500:
+            self._dm_recent = {k: v for k, v in seen.items() if now - v < 15}
         self._dm_last_push = last_push
 
     def push_danmu(self, user, dtype, content):
@@ -940,11 +1093,22 @@ class MainWindow(QMainWindow):
         ):
             self.status("该消息类型已关闭或仍在接收间隔内")
             return False
-        if len(self.msg_queue) >= 12:
-            self.status("弹幕队列已满，已丢弃多余弹幕")
-            return False
+        # Stable order between comments. On overflow, evict a greeting first.
+        split = next(
+            (i for i, msg in enumerate(self.msg_queue) if msg[1] != "comment"),
+            len(self.msg_queue),
+        )
+        if len(self.msg_queue) >= 8:
+            if dtype != "comment":
+                return False
+            if split == len(self.msg_queue):
+                self.msg_queue.pop(0)
+                split -= 1
+            else:
+                self.msg_queue.pop(split)
         self.last_event[dtype] = now
-        self.msg_queue.append((user, dtype, content or EVENTS[dtype]))
+        at = split if dtype == "comment" else len(self.msg_queue)
+        self.msg_queue.insert(at, (user, dtype, content or EVENTS[dtype]))
         self.refresh_queues()
         self.status("已加入弹幕队列 · " + user)
         return True
@@ -1016,6 +1180,14 @@ class MainWindow(QMainWindow):
         if not self.discard_script() or not self.discard_qa():
             event.ignore()
             return
+        self.running = False
+        self.tick_timer.stop()
+        self._danmu_timer.stop()
+        self.dm_stop_collector()
+        if self._danmu_server is not None:
+            self._danmu_server.shutdown()
+            self._danmu_server.server_close()
+            self._danmu_server = None
         self.preview_id += 1
         self.invalidate_audio()
         self.player.stop()
@@ -1105,9 +1277,11 @@ class MainWindow(QMainWindow):
             self.status("已删除回复")
 
     def qa_match(self, content):
-        for q, answers in self.qa_data.items():
+        for q in sorted(self.qa_data, key=len, reverse=True):
+            answers = self.qa_data[q]
             if q and q in content and answers:
-                return random.choice(answers).replace(
+                choices = [a for a in answers if a != self.previous_reply] or answers
+                return random.choice(choices).replace(
                     "{cur_time}", time.strftime("%H:%M")
                 )
         return None
@@ -1138,7 +1312,16 @@ class MainWindow(QMainWindow):
         u.queues[1].update_items(
             [(name + " · " + EVENTS[k], text) for name, k, text in self.msg_queue]
         )
-        u.queues[2].update_items([(text, path.name) for text, path in self.play_queue])
+        u.queues[2].update_items(
+            [
+                (
+                    clip.text,
+                    ("备用音色 · " if clip.fallback else "")
+                    + EVENTS.get(clip.kind, "话术"),
+                )
+                for clip in self.play_queue
+            ]
+        )
         if not self.running:
             u.now.setText(
                 f"{len(self.hs_queue)} 篇话术待播   ·   {len(self.msg_queue)} 条待处理弹幕"
@@ -1151,6 +1334,8 @@ class MainWindow(QMainWindow):
         self.preview_id += 1
         self.player.stop()
         self.running = True
+        self.spoken = self.previous_reply = ""
+        self.last_more = False
         self.started = time.monotonic()
         self.elapsed = self.next_play = self.next_job = 0
         self.ui.now.setText("正在准备播报")
@@ -1174,14 +1359,17 @@ class MainWindow(QMainWindow):
         self.status("播报已暂停" if paused else "继续播报")
 
     def invalidate_audio(self):
-        self.generation += 1
-        self.busy = False
+        self.job_id += 1
+        self.reply_id += 1
+        self.busy = self.reply_busy = False
+        self.continuing = False
         self.play_queue.clear()
 
     def zb_stop(self):
         self.running = self.paused = False
         self.started = None
         self.elapsed = 0
+        self.msg_queue.clear()
         self.invalidate_audio()
         self.player.stop()
         self.prepare_scripts()
@@ -1194,6 +1382,8 @@ class MainWindow(QMainWindow):
             self.invalidate_audio()
         else:
             [self.hs_queue, self.msg_queue][i].clear()
+            if i == 0:
+                self.parts.clear()
         self.refresh_queues()
         self.status("已清空队列，本地文件已保留")
 
@@ -1201,6 +1391,7 @@ class MainWindow(QMainWindow):
         if self.confirm("清空全部待处理队列？本地话术文件将保留，下次开播时重新载入。"):
             self.invalidate_audio()
             self.hs_queue.clear()
+            self.parts.clear()
             self.msg_queue.clear()
             self.refresh_queues()
             self.status("全部待处理队列已清空")
@@ -1216,7 +1407,9 @@ class MainWindow(QMainWindow):
     def play_state(self, state):
         if state == QMediaPlayer.StoppedState:
             if self.running:
-                self.next_play = time.monotonic() + self.ui.interval.value()
+                self.next_play = time.monotonic() + (
+                    0 if self.continuing else self.ui.interval.value()
+                )
                 self.ui.now.setText("等待下一条播报")
             else:
                 self.status("试听已结束")
@@ -1226,27 +1419,53 @@ class MainWindow(QMainWindow):
             return
         self.update_time()
         now = time.monotonic()
-        if (
-            self.player.playbackState() == QMediaPlayer.StoppedState
-            and self.play_queue
-            and now >= self.next_play
-        ):
-            text, path = self.play_queue.pop(0)
-            self.ui.now.setText("正在播放  ·  " + text.replace("\n", " ")[:32])
-            self.play(path)
-            self.refresh_queues()
-        # 看门狗: busy 超过 60 秒视为任务卡死, 自动复位并丢弃迟到结果
-        if self.busy and now - getattr(self, "busy_since", now) > 60:
-            self.generation += 1
+        # Separate deadlines keep a slow rewrite from blocking a live question.
+        if self.busy and now - self.busy_since > 60:
+            self.job_id += 1
             self.busy = False
-            self.status("语音任务超时, 已自动恢复")
-        if self.busy or len(self.play_queue) >= 2 or now < self.next_job:
+            self.status("话术合成超时，已恢复")
+        if self.reply_busy and now - self.reply_started > 30:
+            self.reply_id += 1
+            self.reply_busy = False
+            self.status("评论合成超时，已跳过")
+
+        ready_comments = sum(c.kind == "comment" for c in self.play_queue)
+        if (
+            not self.reply_busy
+            and ready_comments < 2
+            and self.msg_queue
+            and self.msg_queue[0][1] == "comment"
+        ):
+            self.enqueue_comment(now)
+
+        stopped = self.player.playbackState() == QMediaPlayer.StoppedState
+        if stopped and self.play_queue:
+            # Give a new reply a short head start without leaving the stream silent
+            # indefinitely when a model or voice service is slow.
+            waiting = self.reply_busy and now - self.reply_started < 2.5
+            if ready_comments or (not waiting and now >= self.next_play):
+                clip = self.play_queue.pop(0)
+                self.continuing = clip.more
+                if clip.kind == "script":
+                    self.spoken = (
+                        (self.spoken + clip.text)[-200:]
+                        if self.spoken and self.last_more
+                        else clip.text
+                    )
+                    self.last_more = clip.more
+                label = "回复评论" if clip.kind == "comment" else "正在播放"
+                if clip.fallback:
+                    label += "（备用音色）"
+                self.ui.now.setText(label + "  ·  " + clip.text.replace("\n", " ")[:32])
+                self.play(clip.path)
+                self.refresh_queues()
+
+        if self.reply_busy or self.busy or now < self.next_job:
             return
-        # 队列积压保护: 弹幕堆积时跳过最旧的, 最多保留8条
-        if len(self.msg_queue) > 8:
-            drop = len(self.msg_queue) - 8
-            del self.msg_queue[:drop]
-            self.refresh_queues()
+        if len(self.play_queue) >= 2 or (
+            self.msg_queue and self.msg_queue[0][1] == "comment"
+        ):
+            return
         if not self.msg_queue and not self.hs_queue:
             if (
                 not self.play_queue
@@ -1256,52 +1475,98 @@ class MainWindow(QMainWindow):
             return
         self.enqueue_audio()
 
+    def enqueue_comment(self, now):
+        user, _, question = self.msg_queue.pop(0)
+        cfg = dict(self.voice_config(), is_comment=True)
+        answer = self.make_reply(question, cfg, self.previous_reply)
+        self.reply_busy = True
+        self.reply_started = now
+        self.reply_id += 1
+        token = self.reply_id
+        self.refresh_queues()
+        self.status("优先回复 · " + user)
+
+        def work():
+            line = answer()
+            if token != self.reply_id:
+                return None
+            path = synthesize(line, cfg)
+            return Clip(
+                line,
+                path,
+                "comment",
+                fallback=cfg["voice"] == 4 and path.suffix == ".mp3",
+            )
+
+        def ready(clip, error):
+            if token != self.reply_id:
+                return
+            self.reply_busy = False
+            if error:
+                self.status("评论语音合成失败，请检查语音服务")
+                return
+            self.previous_reply = clip.text
+            index = sum(c.kind == "comment" for c in self.play_queue)
+            self.play_queue.insert(index, clip)
+            self.refresh_queues()
+            self.status(f"评论已就绪 · 合成用时 {time.monotonic() - now:.1f} 秒")
+
+        self.jobs.run(work, ready)
+
     def enqueue_audio(self):
         cfg = self.voice_config()
-        token = self.generation
+        self.job_id += 1
+        token = self.job_id
         prompt = None
-        reply = bool(self.msg_queue)
-        if reply:
-            name, kind, content = self.msg_queue.pop(0)
+        more = False
+        if self.msg_queue:
+            name, kind, _ = self.msg_queue.pop(0)
             text = {
-                "gift": f"感谢{name}送的礼物！",
-                "follow": f"感谢{name}的关注！",
-                "enter": f"欢迎{name}进入直播间！",
-                "like": f"感谢{name}的点赞！",
-            }.get(kind)
-            if not text:
-                strategy = self.ui.strategy.currentIndex()
-                if strategy != 2:
-                    text = self.qa_match(content)
-                if not text and strategy != 1:
-                    prompt = f"你是主播{self.ui.anchor.text()}，请用一句简短口语回复观众{name}的问题：{content}"
-                text = text or f"谢谢{name}的留言！"
+                "gift": f"{name}，礼物收到啦，谢谢你！",
+                "follow": f"谢谢{name}的关注！",
+                "enter": f"{name}，欢迎呀！",
+                "like": f"谢谢{name}的赞！",
+            }[kind]
         else:
+            kind = "script"
             mode = self.ui.mode.currentIndex()
-            idx = random.randrange(len(self.hs_queue)) if mode == 2 else 0
-            text, src = self.hs_queue.pop(idx)
-            self.hs_queue.append((text, src))
+            if not self.parts:
+                idx = random.randrange(len(self.hs_queue)) if mode == 2 else 0
+                script, src = self.hs_queue.pop(idx)
+                self.hs_queue.append((script, src))
+                self.parts.extend(script_parts(script))
+            text = self.parts.popleft()
+            more = bool(self.parts)
             if mode == 1:
-                prompt = "换一种说法改写直播话术，意思不变，直接输出：\n" + text
+                prompt = (
+                    "用口语改写这一小段直播话术，保留原意和数字，不加开场白，不扩写，只输出正文：\n"
+                    + text
+                )
         self.refresh_queues()
         self.busy = True
         self.busy_since = time.monotonic()
 
         def work():
             line = (ai_chat(prompt, cfg) if prompt else None) or text
-            return line, synthesize(line, cfg)
+            if token != self.job_id:
+                return None
+            if len(line) > 48:
+                line = text
+            path = synthesize(line, cfg)
+            return Clip(
+                line, path, kind, more, cfg["voice"] == 4 and path.suffix == ".mp3"
+            )
 
-        def ready(result, error):
-            if token != self.generation:
+        def ready(clip, error):
+            if token != self.job_id:
                 return
             self.busy = False
-            self.busy_since = 0
             if error:
                 self.next_job = time.monotonic() + 5
                 self.status("语音合成失败，5 秒后重试。" + str(error))
                 self.ui.now.setText("请检查音色服务和网络")
                 return
-            self.play_queue.append(result)
+            self.play_queue.append(clip)
             self.refresh_queues()
             self.status("语音合成完成")
 
@@ -1340,8 +1605,14 @@ def ensure_sovits_server(cfg):
 
 def clean_for_tts(text):
     """去掉 emoji 等特殊符号, 避免克隆接口报 400"""
+    text = re.sub(r"(\d+(?:\.\d+)?)\s*[%％]", r"百分之\1", text)
+    text = re.sub(r"[¥￥]\s*(\d+(?:\.\d+)?)(?![\d.元块])", r"\1元", text)
     t = re.sub(r"[\U00010000-\U0010ffff]", "", text)
-    t = re.sub(r"[^\u4e00-\u9fff\u3000-\u303f\uff00-\uffefa-zA-Z0-9\s，。！？、,.!?\-~]", " ", t)
+    t = re.sub(
+        r"[^\u4e00-\u9fff\u3000-\u303f\uff00-\uffefa-zA-Z0-9\s，。！？、,.!?\-~]",
+        " ",
+        t,
+    )
     t = re.sub(r"\s+", " ", t).strip()
     return t or "感谢大家收看"
 
@@ -1359,9 +1630,9 @@ def synthesize(text, cfg):
             # 克隆失败自动回退 edge-tts 兜底, 保证弹幕回复不丢
             print("[TTS] 克隆合成失败, 回退备用声音:", e)
             path = OUT_AUDIO / (str(time.time_ns()) + ".mp3")
-            tts_save(text, 0, cfg.get("speed", "+0%"), cfg.get("proxy", ""), path)
+            tts_save(text, 0, cfg, path)
     else:
-        tts_save(text, cfg["voice"], cfg["speed"], cfg["proxy"], path)
+        tts_save(text, cfg["voice"], cfg, path)
     return path
 
 
@@ -1381,11 +1652,18 @@ if __name__ == "__main__":
     app = QApplication(sys.argv)
     # 单实例锁: 防止重复启动多个程序同时播音造成"重音叠加"
     from PySide6.QtCore import QLockFile
-    _lock_dir = Path(os.environ.get("LOCALAPPDATA") or str(Path.home())) / "MengyunStudio"
+
+    _lock_dir = (
+        Path(os.environ.get("LOCALAPPDATA") or str(Path.home())) / "MengyunStudio"
+    )
     _lock_dir.mkdir(parents=True, exist_ok=True)
     _app_lock = QLockFile(str(_lock_dir / "app_single_instance.lock"))
     if not _app_lock.tryLock(100):
-        QMessageBox.information(None, "梦云 AI", "直播程序已经在运行了（重复打开会造成声音重叠）。\n请直接切换到已打开的窗口，不要再启动新的。")
+        QMessageBox.information(
+            None,
+            "梦云 AI",
+            "直播程序已经在运行了（重复打开会造成声音重叠）。\n请直接切换到已打开的窗口，不要再启动新的。",
+        )
         sys.exit(0)
     theme(app)
     win = MainWindow()
@@ -1394,4 +1672,3 @@ if __name__ == "__main__":
         selftest(win, app)
     else:
         sys.exit(app.exec())
-

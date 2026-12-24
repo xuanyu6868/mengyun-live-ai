@@ -69,11 +69,11 @@ def model_request(prompt, cfg, timeout=None):
     return answer.strip()
 
 
-def ai_chat(prompt, cfg):
+def ai_chat(prompt, cfg, timeout=None):
     if not cfg.get("key"):
         return None
     try:
-        return model_request(prompt, cfg)
+        return model_request(prompt, cfg, timeout=timeout)
     except (
         OSError,
         ValueError,

@@ -5,7 +5,7 @@
       python danmu_collector.py 519420090468
       也可填手机分享链接 (v.douyin.com/xxxx), 会自动跳转解析
 工作方式:
-  用本机 Edge 打开直播间网页 -> 每2秒读取页面上的弹幕列表 -> 推给直播程序 (127.0.0.1:8765/danmu)
+  用本机 Edge 打开直播间网页 -> 每0.5秒读取页面上的弹幕列表 -> 推给直播程序 (127.0.0.1:8765/danmu)
   独立浏览器配置目录 ./danmu_profile, 扫码登录一次后长期免登 (昵称不脱敏)。
 """
 import sys, os, time, json, re, urllib.request
@@ -84,7 +84,7 @@ def main():
                 channel="msedge",
                 headless=False,
                 viewport={"width": 1280, "height": 900},
-                args=["--no-proxy-server", "--disable-blink-features=AutomationControlled"],
+                args=["--mute-audio", "--no-proxy-server", "--disable-blink-features=AutomationControlled"],
             )
         except Exception as e:
             print("启动 Edge 浏览器失败, 请确认本机已安装 Microsoft Edge: " + str(e)[:200], flush=True)
@@ -94,11 +94,11 @@ def main():
         time.sleep(8)
         print(f"[采集器] 当前页面: {page.title()} | {page.url}", flush=True)
 
-        seen = set()
+        seen = {}
         # 启动时的首屏消息不推送 (都是历史消息)
         try:
             for t in page.evaluate(EXTRACT_JS):
-                seen.add(t)
+                seen[t] = time.monotonic()
         except Exception:
             pass
         print(f"[采集器] 已忽略首屏历史消息 {len(seen)} 条, 开始监听新弹幕...", flush=True)
@@ -116,19 +116,19 @@ def main():
                         try:
                             page.reload(wait_until="domcontentloaded", timeout=45000)
                             time.sleep(6)
-                            seen = set(t for t in page.evaluate(EXTRACT_JS))
+                            seen = dict.fromkeys(page.evaluate(EXTRACT_JS), time.monotonic())
                         except Exception as e2:
                             print(f"[danmu] reload err: {type(e2).__name__}", flush=True)
                     time.sleep(3)
                     continue
                 texts = page.evaluate(EXTRACT_JS)
-                fresh = [t for t in texts if t not in seen]
-                for t in fresh[-3:]:  # 每次最多推3条, 防止刷屏
-                    seen.add(t)
-                    msg = parse_message(t)
-                    if not msg:
-                        continue
-                    user, dtype, content = msg
+                now = time.monotonic()
+                seen = {t: ts for t, ts in seen.items() if now - ts < 15}
+                fresh = [parse_message(t) for t in dict.fromkeys(texts) if t not in seen]
+                seen.update(dict.fromkeys(texts, now))
+                comments = [m for m in fresh if m and m[1] == "comment"]
+                events = [m for m in fresh if m and m[1] != "comment"]
+                for user, dtype, content in comments[-8:] + events[-1:]:
                     try:
                         post_danmu(user, dtype, content)
                         pushed += 1
@@ -138,11 +138,9 @@ def main():
                     if dtype == "comment":
                         safe = content.encode("gbk", "ignore").decode("gbk", "ignore")
                         print(f"  -> [{user}] {safe} (pushed={pushed})", flush=True)
-                if len(seen) > 5000:
-                    seen = set(list(seen)[-2000:])
             except Exception as e:
                 print(f"[采集器] 读取异常: {e}", flush=True)
-            time.sleep(2)
+            time.sleep(0.5)
 
 
 if __name__ == "__main__":

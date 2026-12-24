@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from live_speech import STYLES
 from studio_widgets import (
     BLUE,
     INK,
@@ -342,35 +343,61 @@ class Studio(QWidget):
             l.addWidget(item)
         self.clone_config = button(" 克隆音色设置", "gear")
         put(l, None, self.clone_config)
-        b, r = card()
-        self.sample = editor("输入要试听的文字", 90)
-        self.sample.setPlainText(
-            "欢迎来到直播间！今天给大家准备了几款新品，一起来看看吧。"
-        )
-        self.speed = QSpinBox()
-        self.speed.setRange(-90, 200)
-        self.speed.setSuffix(" %")
-        self.speed.setFixedHeight(39)
+        b, r = card(18, 10)
+        self.sample = editor("输入要试听的文字", 64)
+        self.sample.setPlainText("你问的是这款吗？来，咱们一起看看。喜欢哪个颜色？")
+
+        def parameter(title, low, high, value, suffix):
+            box = QSpinBox()
+            box.setAccessibleName(title)
+            box.setRange(low, high)
+            box.setSuffix(suffix)
+            box.setFixedHeight(36)
+            box.setMinimumWidth(92)
+            box.setValue(value)
+            return box
+
         try:
-            self.speed.setValue(int(str(cfg.get("speed", "+0%")).strip().strip("%")))
+            speed = int(str(cfg.get("speed", "+0%")).strip().strip("%"))
         except ValueError:
-            self.speed.setValue(0)
+            speed = 0
+        self.speed = parameter("语速", -90, 200, speed, " %")
+        self.pitch = parameter("音高", -40, 40, cfg.get("pitch", 0), " Hz")
+        self.volume = parameter("播放音量", 0, 100, cfg.get("volume", 85), " %")
+        self.inflection = Switch("自然语调")
+        self.inflection.setChecked(cfg.get("inflection", True))
+        self.voice_hint = note("")
+        self.output_device = QComboBox()
+        self.output_device.setAccessibleName("播放设备")
+        self.output_device.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.output_device.setFixedHeight(38)
         self.proxy = field("可留空，例如 http://127.0.0.1:7890", cfg.get("proxy", ""))
-        self.preview = button(" 试听当前音色", "play", "primary", h=40)
+        self.preview = button(" 试听当前音色", "play", "primary", h=36)
+        self.reset_voice = button("恢复默认", None, "link", h=30)
         put(
             r,
-            heading("wave", "试听文本"),
+            heading("wave", "试听文本", self.preview),
             (self.sample, 1),
-            row(None, self.preview),
             divider(),
-            heading("gear", "合成参数"),
-            row(label("语速调整"), None, note("0% 为正常语速"), self.speed),
+            heading("gear", "声音调节", self.reset_voice),
+            row(label("语速"), (self.speed, 1), 6, label("音高"), (self.pitch, 1)),
+            row(
+                label("音量"),
+                (self.volume, 1),
+                None,
+                label("自然语调"),
+                self.inflection,
+            ),
+            self.voice_hint,
+            divider(),
+            row(label("播放设备"), (self.output_device, 1)),
+            row(label("语音代理"), (self.proxy, 1)),
+            note("用虚拟声卡直播时，直播伴侣只收一路声音，关闭监听和混响。"),
         )
-        form(r, "Edge TTS 代理地址", self.proxy)
         self.columns(a, b, (41, 59))
 
     def messages(self, cfg):
-        self.header(label("抖音真实弹幕 · 已内置采集", 13, MUTED))
+        self.header(label("评论优先 · 当前短句播完后接话", 13, MUTED))
         a, l = card()
         put(
             l,
@@ -403,9 +430,11 @@ class Studio(QWidget):
         self.to_live = button(" 查看队列", "right", "link")
         self.to_live.clicked.connect(lambda: self.go(0))
         put(r, heading("chat", "模拟互动"), row(self.viewer, self.event))
-        put(r, row(self.to_live, self.submit), divider())
+        self.dm_status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        put(r, self.comment, row(None, self.to_live, self.submit), divider())
+        put(r, heading("wave", "抖音弹幕采集"), self.dm_room)
         put(r, row(self.dm_start, self.dm_stop, self.dm_status))
-        put(r, self.dm_room)
+        put(r, note("采集页默认静音，避免直播声音回传。"), None)
         for _w in (self.viewer, self.event, self.dm_room, self.comment):
             _w.setMinimumWidth(0)
         self.columns(a, b, (52, 48))
@@ -454,21 +483,21 @@ class Studio(QWidget):
         self.header(self.ai_config)
         a, l = card()
         self.anchor = field("主播的称呼")
-        self.save_anchor = button(" 保存主播名", "save")
+        self.save_anchor = button(" 保存回复设置", "save", "primary")
+        self.reply_style = combo(list(STYLES))
+        self.reply_style.setCurrentText(cfg.get("reply_style", "自然聊天"))
+        self.product_notes = editor(
+            "可选。填入商品规格、价格、发货规则等已确认的信息。", 64
+        )
+        self.product_notes.setPlainText(cfg.get("product_notes", ""))
         self.ai_info = note("")
         self.model_name = label("", 16, BLUE, True, True)
-        put(l, heading("mic", "主播信息"), divider())
+        l.setSpacing(8)
+        put(l, heading("mic", "直播回复"), divider())
         form(l, "主播昵称", self.anchor)
-        put(
-            l,
-            self.save_anchor,
-            14,
-            divider(),
-            heading("bot", "回复模型"),
-            self.model_name,
-            self.ai_info,
-            None,
-        )
+        form(l, "AI 说话风格", self.reply_style)
+        form(l, "商品资料 · 最多 600 字", self.product_notes, 1)
+        put(l, self.save_anchor, divider(), self.model_name, self.ai_info)
         b, r = card()
         self.chat = editor("", 160)
         self.chat.setReadOnly(True)

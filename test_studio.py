@@ -34,6 +34,7 @@ class StudioTest(unittest.TestCase):
             QA_JSON=self.root / "data" / "问答库.json",
             CONFIG_PATH=self.root / "config.json",
             detect_proxy=lambda: "",
+            DANMU_PORT=0,
         )
         paths.start()
         self.addCleanup(paths.stop)
