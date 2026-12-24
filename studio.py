@@ -391,34 +391,24 @@ class Studio(QWidget):
         self.save_rules = button(" 保存规则", "save", "primary")
         put(l, None, row(None, self.save_rules))
         b, r = card()
-        self.viewer = field("输入观众昵称", "小云")
+        self.viewer = field("观众昵称", "小云")
         self.event = combo(list(EVENTS.values()))
-        self.comment = editor("输入一条模拟评论，例如「3号链接有什么？」")
-        self.dm_room = field("粘贴抖音直播间链接或分享链接", cfg.get("danmu_url", ""))
-        self.dm_start = button(" 启动弹幕采集", "play", "primary", h=38)
-        self.dm_stop = button(" 停止采集", "stop", h=38)
+        self.comment = editor("模拟评论")
+        self.comment.setFixedHeight(48)
+        self.dm_room = field("抖音直播间链接或分享链接", cfg.get("danmu_url", ""))
+        self.dm_start = button(" 启动采集", "play", "primary", h=32)
+        self.dm_stop = button(" 停止", "stop", h=32)
         self.dm_status = label("未启动")
-        self.submit = button(" 发送到弹幕队列", "send", "primary", h=42)
+        self.submit = button(" 发送", "send", "primary", h=32)
         self.to_live = button(" 查看队列", "right", "link")
         self.to_live.clicked.connect(lambda: self.go(0))
-        put(
-            r,
-            heading("chat", "抖音真实弹幕采集"),
-            note("填入直播间链接后点启动，或直接点开始直播自动采集。"),
-        )
-        form(r, "直播间链接", self.dm_room)
-        put(r, row(self.dm_stop, self.dm_start))
-        put(r, self.dm_status, divider())
-        put(
-            r,
-            heading("chat", "模拟互动"),
-            note("发送后可在直播控制台查看，开播后按规则处理。"),
-        )
-        form(r, "观众昵称", self.viewer)
-        form(r, "消息类型", self.event)
-        form(r, "消息内容", self.comment, 1)
-        put(r, row(self.to_live, None, self.submit))
-        self.columns(a, b, (51, 49))
+        put(r, heading("chat", "模拟互动"), row(self.viewer, self.event))
+        put(r, row(self.to_live, self.submit), divider())
+        put(r, row(self.dm_start, self.dm_stop, self.dm_status))
+        put(r, self.dm_room)
+        for _w in (self.viewer, self.event, self.dm_room, self.comment):
+            _w.setMinimumWidth(0)
+        self.columns(a, b, (52, 48))
 
     def knowledge(self, cfg):
         self.strategy = combo(

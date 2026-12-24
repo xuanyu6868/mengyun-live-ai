@@ -126,7 +126,7 @@ def sovits_save(text, cfg, path):
     req = urllib.request.Request(url)
     if token := os.environ.get("SOVITS_API_KEY", "").strip():
         req.add_unredirected_header("Authorization", f"Bearer {token}")
-    with urllib.request.urlopen(req, timeout=180) as r:
+    with urllib.request.urlopen(req, timeout=60) as r:
         data = r.read()
     if not data.startswith(b"RIFF"):
         raise RuntimeError("克隆合成失败: " + data[:200].decode("utf-8", "ignore"))
@@ -899,7 +899,12 @@ class MainWindow(QMainWindow):
             print("弹幕接口端口8765启动失败:", e)
 
     def _poll_danmu_inbox(self):
-        for _ in range(5):
+        now = time.monotonic()
+        seen = getattr(self, "_dm_recent", None)
+        if seen is None:
+            seen = self._dm_recent = {}
+        last_push = getattr(self, "_dm_last_push", 0.0)
+        for _ in range(3):
             try:
                 user, dtype, content = self._danmu_inbox.get_nowait()
             except queue.Empty:
@@ -908,7 +913,20 @@ class MainWindow(QMainWindow):
                 dtype = "comment"
             if dtype == "comment" and not content:
                 continue
+            key = (user, content, dtype)
+            if now - seen.get(key, -1e9) < 15:
+                continue  # 15秒内重复弹幕忽略
+            # 全局限流: 两次入队至少间隔1.5秒, 防止瞬间塞满
+            if now - last_push < 1.5:
+                continue
+            if len(self.msg_queue) >= 8:
+                continue
+            seen[key] = now
+            last_push = now
+            if len(seen) > 500:
+                self._dm_recent = {k: v for k, v in seen.items() if now - v < 60}
             self.push_danmu(user, dtype, content)
+        self._dm_last_push = last_push
 
     def push_danmu(self, user, dtype, content):
         if not user or (not content and dtype == "comment"):
@@ -921,6 +939,9 @@ class MainWindow(QMainWindow):
             or now - self.last_event.get(dtype, -1e9) < delay.value()
         ):
             self.status("该消息类型已关闭或仍在接收间隔内")
+            return False
+        if len(self.msg_queue) >= 12:
+            self.status("弹幕队列已满，已丢弃多余弹幕")
             return False
         self.last_event[dtype] = now
         self.msg_queue.append((user, dtype, content or EVENTS[dtype]))
@@ -1185,6 +1206,7 @@ class MainWindow(QMainWindow):
             self.status("全部待处理队列已清空")
 
     def play(self, path):
+        self.player.stop()
         self.player.setSource(QUrl.fromLocalFile(str(path.resolve())))
         self.player.play()
 
@@ -1213,8 +1235,18 @@ class MainWindow(QMainWindow):
             self.ui.now.setText("正在播放  ·  " + text.replace("\n", " ")[:32])
             self.play(path)
             self.refresh_queues()
+        # 看门狗: busy 超过 60 秒视为任务卡死, 自动复位并丢弃迟到结果
+        if self.busy and now - getattr(self, "busy_since", now) > 60:
+            self.generation += 1
+            self.busy = False
+            self.status("语音任务超时, 已自动恢复")
         if self.busy or len(self.play_queue) >= 2 or now < self.next_job:
             return
+        # 队列积压保护: 弹幕堆积时跳过最旧的, 最多保留8条
+        if len(self.msg_queue) > 8:
+            drop = len(self.msg_queue) - 8
+            del self.msg_queue[:drop]
+            self.refresh_queues()
         if not self.msg_queue and not self.hs_queue:
             if (
                 not self.play_queue
@@ -1253,6 +1285,7 @@ class MainWindow(QMainWindow):
                 prompt = "换一种说法改写直播话术，意思不变，直接输出：\n" + text
         self.refresh_queues()
         self.busy = True
+        self.busy_since = time.monotonic()
 
         def work():
             line = (ai_chat(prompt, cfg) if prompt else None) or text
@@ -1262,6 +1295,7 @@ class MainWindow(QMainWindow):
             if token != self.generation:
                 return
             self.busy = False
+            self.busy_since = 0
             if error:
                 self.next_job = time.monotonic() + 5
                 self.status("语音合成失败，5 秒后重试。" + str(error))
@@ -1330,6 +1364,14 @@ def selftest(win, app):
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
+    # 单实例锁: 防止重复启动多个程序同时播音造成"重音叠加"
+    from PySide6.QtCore import QLockFile
+    _lock_dir = Path(os.environ.get("LOCALAPPDATA") or str(Path.home())) / "MengyunStudio"
+    _lock_dir.mkdir(parents=True, exist_ok=True)
+    _app_lock = QLockFile(str(_lock_dir / "app_single_instance.lock"))
+    if not _app_lock.tryLock(100):
+        QMessageBox.information(None, "梦云 AI", "直播程序已经在运行了（重复打开会造成声音重叠）。\n请直接切换到已打开的窗口，不要再启动新的。")
+        sys.exit(0)
     theme(app)
     win = MainWindow()
     win.show()

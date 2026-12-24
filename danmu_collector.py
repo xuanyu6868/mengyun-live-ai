@@ -115,7 +115,7 @@ def main():
                     continue
                 texts = page.evaluate(EXTRACT_JS)
                 fresh = [t for t in texts if t not in seen]
-                for t in fresh[-8:]:  # 每次最多推8条, 防止刷屏
+                for t in fresh[-3:]:  # 每次最多推3条, 防止刷屏
                     seen.add(t)
                     msg = parse_message(t)
                     if not msg:
