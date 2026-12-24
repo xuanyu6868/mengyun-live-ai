@@ -1338,13 +1338,28 @@ def ensure_sovits_server(cfg):
     raise RuntimeError("克隆语音服务启动超时")
 
 
+def clean_for_tts(text):
+    """去掉 emoji 等特殊符号, 避免克隆接口报 400"""
+    t = re.sub(r"[\U00010000-\U0010ffff]", "", text)
+    t = re.sub(r"[^\u4e00-\u9fff\u3000-\u303f\uff00-\uffefa-zA-Z0-9\s，。！？、,.!?\-~]", " ", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    return t or "感谢大家收看"
+
+
 def synthesize(text, cfg):
+    text = clean_for_tts(text)
     clone = cfg["voice"] == 4
     path = OUT_AUDIO / (str(time.time_ns()) + (".wav" if clone else ".mp3"))
     if clone:
-        with SOVITS_LOCK:
-            ensure_sovits_server(cfg)
-            sovits_save(text, cfg, path)
+        try:
+            with SOVITS_LOCK:
+                ensure_sovits_server(cfg)
+                sovits_save(text, cfg, path)
+        except Exception as e:
+            # 克隆失败自动回退 edge-tts 兜底, 保证弹幕回复不丢
+            print("[TTS] 克隆合成失败, 回退备用声音:", e)
+            path = OUT_AUDIO / (str(time.time_ns()) + ".mp3")
+            tts_save(text, 0, cfg.get("speed", "+0%"), cfg.get("proxy", ""), path)
     else:
         tts_save(text, cfg["voice"], cfg["speed"], cfg["proxy"], path)
     return path

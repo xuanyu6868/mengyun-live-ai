@@ -60,6 +60,15 @@ python mengyun_rebuild.py --selftest
 
 基于原项目 [meng-yun-ai/meng-yun-ai](https://github.com/meng-yun-ai/meng-yun-ai) 的 MIT 授权界面和本仓库修复版主程序重新设计。
 
+## 抖音弹幕采集(已内置)
+
+依赖: `playwright` (已写入 `requirements.txt`) + Windows 自带的 Microsoft Edge 浏览器。
+注意: **不需要执行 `playwright install` 下载浏览器**, 程序通过 `channel="msedge"` 直接调用系统 Edge。
+
+用法: 在「弹幕管理」页填入抖音直播间链接(或分享链接), 点「启动采集」, 或直接点「开始直播」自动启动采集。
+采集逻辑 (`danmu_collector.py`): 用 Playwright 启动 Edge 打开直播间网页 -> 读取页面弹幕列表 -> POST 到主程序的 `127.0.0.1:8765/danmu`。
+内置单实例锁、15秒弹幕去重、1.5秒限流、队列上限与合成看门狗, 避免弹幕轰炸叠音卡死。
+
 ## 接入抖音直播
 
 程序声音 → 虚拟声卡(VB-CABLE) → 抖音直播伴侣(麦克风选 CABLE Output); 画面用直播伴侣添加循环视频素材。

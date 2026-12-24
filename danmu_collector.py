@@ -67,20 +67,28 @@ def parse_message(t):
 
 def main():
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    from playwright.sync_api import sync_playwright
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        print("缺少依赖 playwright, 请先运行: pip install playwright\n(不需要执行 playwright install 下载浏览器, 默认使用Windows自带Edge)", flush=True)
+        sys.exit(2)
 
     room = sys.argv[1] if len(sys.argv) > 1 else input("粘贴你的抖音直播间链接: ").strip()
     url = normalize_url(room)
     print(f"[采集器] 打开 {url}", flush=True)
 
     with sync_playwright() as p:
-        ctx = p.chromium.launch_persistent_context(
-            str(PROFILE),
-            channel="msedge",
-            headless=False,
-            viewport={"width": 1280, "height": 900},
-            args=["--no-proxy-server", "--disable-blink-features=AutomationControlled"],
-        )
+        try:
+            ctx = p.chromium.launch_persistent_context(
+                str(PROFILE),
+                channel="msedge",
+                headless=False,
+                viewport={"width": 1280, "height": 900},
+                args=["--no-proxy-server", "--disable-blink-features=AutomationControlled"],
+            )
+        except Exception as e:
+            print("启动 Edge 浏览器失败, 请确认本机已安装 Microsoft Edge: " + str(e)[:200], flush=True)
+            sys.exit(3)
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         page.goto(url, wait_until="domcontentloaded", timeout=60000)
         time.sleep(8)
