@@ -27,15 +27,28 @@ from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 import uvicorn
-from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import (
+    Depends,
+    FastAPI,
+    File,
+    HTTPException,
+    Request,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
+from dianlan_speech import ScriptCycle, answer, comment_fields, normalized, script_lines
 from model_service import ai_chat
 
 BASE = Path(__file__).resolve().parent
 DEFAULT_CONFIG_PATH = BASE / "dianlan_config.json"
+REPLY_LIMIT = 12
+DUPLICATE_SECONDS = 15
+REPLY_HEAD_START = 2.5
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
 EVENT_TYPES = {"huanying", "guanzhu", "dianzan", "huifu", "baoshi"}
 
@@ -64,7 +77,11 @@ class Settings:
     password: str = "mengyun123"
     token: str = "mengyun-dianlan-local-token"
 
+    ai_rewrite: bool = False
+
     def resolved(self) -> "Settings":
+        if not isinstance(self.ai_rewrite, bool):
+            raise ValueError("ai_rewrite 必须是布尔值")
         base = self.public_base_url.strip().rstrip("/")
         if not base:
             base = f"http://{lan_ip()}:{self.port}"
@@ -182,10 +199,11 @@ class WSClient:
     def __init__(self, websocket: WebSocket):
         self.websocket = websocket
         self.loop = asyncio.get_running_loop()
-        self.outbox: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=200)
+        self.outbox: asyncio.Queue = asyncio.Queue(maxsize=200)
         self.authenticated = False
 
-    def put_nowait(self, payload: dict[str, Any]) -> None:
+    def put_nowait(self, payload: dict[str, Any], current=None) -> None:
+        payload = (payload, current)
         try:
             self.outbox.put_nowait(payload)
         except asyncio.QueueFull:
@@ -195,12 +213,15 @@ class WSClient:
             except (asyncio.QueueEmpty, asyncio.QueueFull):
                 pass
 
-    def put_threadsafe(self, payload: dict[str, Any]) -> None:
-        self.loop.call_soon_threadsafe(self.put_nowait, payload)
+    def put_threadsafe(self, payload: dict[str, Any], current=None) -> None:
+        if not self.loop.is_closed():
+            self.loop.call_soon_threadsafe(self.put_nowait, payload, current)
 
     async def sender(self) -> None:
         while True:
-            payload = await self.outbox.get()
+            payload, current = await self.outbox.get()
+            if current and not current():
+                continue
             await self.websocket.send_text(json.dumps(payload, ensure_ascii=False))
 
     async def pinger(self) -> None:
@@ -223,16 +244,29 @@ class LocalLiveEngine:
         self.comment_log = self.data_dir / "comments.jsonl"
         self.client_log = self.data_dir / "client_logs.jsonl"
         self.lock = threading.RLock()
-        self.synth_lock = threading.Lock()
+        self.changed = threading.Condition(self.lock)
+        self.background_lock = threading.Lock()
+        self.qa_path = BASE / "data" / "问答库.json"
+        self.events = {"reply": deque(), "other": deque()}
+        self.workers: set[str] = set()
+        self.ready_replies = deque()
+        self.recent_questions = {}
+        self.inflight_reply = None
+        self.reply_started = 0.0
+        self.previous_reply = ""
+        self.spoken = ""
+        self.rejected_full = 0
+        self.duplicates = 0
         self.projects: dict[str, dict[str, Any]] = {}
         self.custom_voices: dict[str, dict[str, Any]] = {}
         self.active_task_id: str | None = None
         self.generation = 0
-        self.script_cursor = 0
+        self.cycle = None
         self.main_queue: deque[dict[str, Any]] = deque()
         self.main_synth_job: str | None = None
         self.main_job_first = False
         self.first_pushed = False
+        self.deferred_first = False
         self.last_error = ""
         self.clients: set[WSClient] = set()
         self.last_event_at: dict[str, float] = {}
@@ -357,14 +391,24 @@ class LocalLiveEngine:
             self._activate_locked(task_id)
             return dict(project)
 
-    def _activate_locked(self, task_id: str) -> None:
+    def _activate_locked(self, task_id: str | None) -> None:
         self.active_task_id = task_id
         self.generation += 1
-        self.script_cursor = 0
+        self.cycle = ScriptCycle(self.projects[task_id]) if task_id else None
+        for pending in self.events.values():
+            pending.clear()
+        self.workers.clear()
+        self.inflight_reply = None
+        self.ready_replies.clear()
+        self.recent_questions.clear()
+        self.previous_reply = self.spoken = ""
+        self.rejected_full = self.duplicates = 0
+        self.changed.notify_all()
         self.main_queue.clear()
         self.main_synth_job = None
         self.main_job_first = False
         self.first_pushed = False
+        self.deferred_first = False
         self.last_error = ""
         self.last_event_at.clear()
 
@@ -383,28 +427,25 @@ class LocalLiveEngine:
             if self.projects.pop(key, None) is None:
                 return False
             if self.active_task_id == key:
-                self.active_task_id = None
-                self.generation += 1
-                self.main_queue.clear()
-                self.main_synth_job = None
+                self._activate_locked(None)
             self._save_state()
             return True
 
     def stop(self, task_id: Any = None) -> None:
         with self.lock:
             if task_id is None or self.active_task_id == str(task_id):
-                self.active_task_id = None
-                self.generation += 1
-                self.main_queue.clear()
-                self.main_synth_job = None
-                self.main_job_first = False
-                self.first_pushed = False
+                self._activate_locked(None)
 
     def status(self) -> dict[str, Any]:
         with self.lock:
             return {
                 "active_task_id": self.active_task_id,
                 "main_queue": len(self.main_queue),
+                "reply_queue": len(self.events["reply"]),
+                "reply_busy": "reply" in self.workers,
+                "ready_replies": len(self.ready_replies),
+                "duplicate_comments": self.duplicates,
+                "reply_queue_full": self.rejected_full,
                 "synthesizing": self.main_synth_job is not None,
                 "first_pushed": self.first_pushed,
                 "last_error": self.last_error,
@@ -414,27 +455,16 @@ class LocalLiveEngine:
                 "public_base_url": self.settings.public_base_url,
             }
 
-    def _task_and_generation(self, task_id: str) -> tuple[dict[str, Any], int]:
-        with self.lock:
-            if self.active_task_id != task_id or task_id not in self.projects:
-                raise RuntimeError("直播任务已停止或不存在")
-            return dict(self.projects[task_id]), self.generation
+    def _holding_main(self):
+        # Called with self.lock held. Resume ordinary audio if the model stalls.
+        return "reply" in self.workers and time.monotonic() - self.reply_started < REPLY_HEAD_START
 
-    @staticmethod
-    def split_script(text: str) -> list[str]:
-        raw = str(text or "").replace("\r", "").strip()
-        if not raw:
-            return ["欢迎大家来到直播间，今天会为大家详细介绍直播间的商品。"]
-        pieces = re.split(r"\n+|(?<=[。！？!?；;])\s*", raw)
-        result = [piece.strip(" \t,，") for piece in pieces if piece.strip(" \t,，")]
-        return result or [raw]
+    def _delivered(self, item):
+        self.first_pushed = True
+        self.deferred_first = False
+        self.spoken = (self.spoken + item["segment_text"])[-200:]
 
-    def _next_script(self, project: dict[str, Any]) -> str:
-        lines = self.split_script(str(project.get("huashu_youhua") or project.get("huashu") or ""))
-        with self.lock:
-            line = lines[self.script_cursor % len(lines)]
-            self.script_cursor += 1
-            return line
+    split_script = staticmethod(script_lines)
 
     def _voice_config(self, project: dict[str, Any]) -> dict[str, Any]:
         cfg = dict(self.bridge.config())
@@ -451,20 +481,22 @@ class LocalLiveEngine:
             cfg["voice"] = 4
             cfg["sovits_ref"] = str(reference)
             cfg["sovits_prompt"] = str(voice.get("huashu_youhua") or "")
-        try:
-            speed = float(project.get("speed1") or 1.0)
-            percent = max(-50, min(100, round((speed - 1.0) * 100)))
-            cfg["speed"] = f"{percent:+d}%"
-        except (TypeError, ValueError):
-            pass
+        if project.get("speed1"):
+            try:
+                speed = float(project["speed1"])
+                percent = max(-50, min(100, round((speed - 1.0) * 100)))
+                cfg["speed"] = f"{percent:+d}%"
+            except (TypeError, ValueError, OverflowError):
+                pass
         return cfg
 
     def _media_item(self, text: str, config: dict[str, Any]) -> dict[str, Any]:
-        with self.synth_lock:
-            source = Path(self.bridge.synthesize(text, config))
+        source = Path(self.bridge.synthesize(text, config))
         if not source.is_file():
             raise RuntimeError("语音合成服务未返回音频文件")
-        suffix = source.suffix.lower() if source.suffix.lower() in (".mp3", ".wav", ".m4a", ".aac", ".ogg") else ".mp3"
+        suffix = (
+            source.suffix.lower() if source.suffix.lower() in (".mp3", ".wav", ".m4a", ".aac", ".ogg") else ".mp3"
+        )
         target = self.media_dir / f"{int(time.time())}-{uuid.uuid4().hex}{suffix}"
         shutil.copy2(source, target)
         return {
@@ -481,6 +513,18 @@ class LocalLiveEngine:
     @staticmethod
     def public_audio(item: dict[str, Any]) -> dict[str, Any]:
         return {key: value for key, value in item.items() if key != "local_path"}
+
+    def _background_audio(self, text, cfg, generation):
+        # Replies use their own single worker. GPT-SoVITS itself already serializes calls.
+        with self.background_lock:
+            with self.changed:
+                while generation == self.generation and "reply" in self.workers:
+                    if cfg["voice"] != 4 and not self._holding_main():
+                        break
+                    self.changed.wait(timeout=0.25)
+                if generation != self.generation:
+                    return None
+            return self._media_item(text, cfg)
 
     def schedule_main(self, task_id: Any = None, first: bool = False) -> None:
         with self.lock:
@@ -504,72 +548,79 @@ class LocalLiveEngine:
         ).start()
 
     def _main_worker(self, task_id: str, generation: int, job: str) -> None:
-        item: dict[str, Any] | None = None
         try:
-            project, _ = self._task_and_generation(task_id)
-            text = self._next_script(project)
-            item = self._media_item(text, self._voice_config(project))
             with self.lock:
-                if generation != self.generation or self.active_task_id != task_id:
-                    item = None
+                if generation != self.generation:
                     return
-                push_first = self.main_job_first and not self.first_pushed and bool(self.clients)
-                if push_first:
-                    self.first_pushed = True
+                project, cycle = dict(self.projects[task_id]), self.cycle
+            cfg = self._voice_config(project)
+            text = cycle.take(cfg, ai_chat, self.settings.ai_rewrite)
+            item = self._background_audio(text, cfg, generation)
+            if not item:
+                return
+            with self.lock:
+                if generation != self.generation:
+                    Path(item["local_path"]).unlink(missing_ok=True)
+                    return
+                cycle.commit(text)
+                if self.main_job_first and not self.first_pushed and self.clients:
+                    if self._holding_main():
+                        self.deferred_first = True
+                        self.main_queue.append(item)
+                    else:
+                        self._send_main(item)
                 else:
                     self.main_queue.append(item)
-            if push_first:
-                self.broadcast(
-                    {
-                        "type": "follow_up_script_result",
-                        "event": "follow_up_script_result",
-                        "code": 1,
-                        "content": [self.public_audio(item)],
-                    }
-                )
-        except Exception as exc:  # Keep the APK polling; expose a concise local error.
+        except Exception as exc:
             with self.lock:
-                self.last_error = str(exc)[:500]
-            print("主话术合成失败:", exc)
+                if generation == self.generation:
+                    self.last_error = str(exc)[:500]
         finally:
-            if item is not None and generation != self.generation:
-                try:
-                    Path(item["local_path"]).unlink(missing_ok=True)
-                except OSError:
-                    pass
             with self.lock:
                 if self.main_synth_job == job:
                     self.main_synth_job = None
                     self.main_job_first = False
+
+    def _send_main(self, item):
+        self._delivered(item)
+        self.broadcast(
+            {
+                "type": "follow_up_script_result",
+                "event": "follow_up_script_result",
+                "code": 1,
+                "content": [self.public_audio(item)],
+            }
+        )
 
     def next_main_audio(self, task_id: Any) -> dict[str, Any] | None:
         key = str(task_id or "")
         with self.lock:
             if self.active_task_id != key:
                 return None
+            # With no connected WebSocket, let an authenticated poll receive the reply once.
+            if self.ready_replies:
+                return self.public_audio(self.ready_replies.popleft())
+            if self._holding_main():
+                return None
             item = self.main_queue.popleft() if self.main_queue else None
             if item is not None:
-                self.first_pushed = True
-        self.schedule_main(key)
-        return self.public_audio(item) if item else None
+                self._delivered(item)
+            self.schedule_main(key)
+            return self.public_audio(item) if item else None
 
     def kick_first(self) -> None:
         with self.lock:
-            key = self.active_task_id
-            item = self.main_queue.popleft() if self.main_queue else None
-            if item is not None:
-                self.first_pushed = True
-        if item is not None:
-            self.broadcast(
-                {
-                    "type": "follow_up_script_result",
-                    "event": "follow_up_script_result",
-                    "code": 1,
-                    "content": [self.public_audio(item)],
-                }
-            )
-            return
-        self.schedule_main(key, first=True)
+            if self.ready_replies:
+                while self.ready_replies:
+                    self._send_event("huifu", self.ready_replies.popleft())
+            if self._holding_main():
+                self.deferred_first = True
+                return
+            self.deferred_first = False
+            if self.main_queue:
+                self._send_main(self.main_queue.popleft())
+            else:
+                self.schedule_main(self.active_task_id, first=True)
 
     def register(self, client: WSClient) -> None:
         with self.lock:
@@ -582,8 +633,9 @@ class LocalLiveEngine:
     def broadcast(self, payload: dict[str, Any]) -> None:
         with self.lock:
             clients = list(self.clients)
+            generation = self.generation
         for client in clients:
-            client.put_threadsafe(payload)
+            client.put_threadsafe(payload, lambda: generation == self.generation)
 
     def generate_script(self, text: str) -> str:
         value = str(text or "").strip()
@@ -604,20 +656,8 @@ class LocalLiveEngine:
             "有需要的朋友可以点开商品链接查看规格和详情，喜欢的话再下单。"
         )
 
-    def answer_question(self, question: str, anchor: str = "主播") -> str:
-        value = str(question or "").strip()
-        qa_path = BASE / "data" / "问答库.json"
-        try:
-            qa = json.loads(qa_path.read_text(encoding="utf-8-sig"))
-            for key, answers in qa.items():
-                if key and key in value and answers:
-                    return str(random.choice(answers)).replace("{cur_time}", time.strftime("%H:%M"))
-        except (OSError, ValueError, TypeError, AttributeError):
-            pass
-        cfg = self.bridge.config()
-        prompt = f"你是主播{anchor}，请用一句简短、自然、不过分承诺的口语回复观众问题：{value}"
-        answer = ai_chat(prompt, cfg)
-        return answer or "这个问题可以关注直播间商品详情，我也会继续为大家说明。"
+    def answer_question(self, question, project, spoken, previous):
+        return answer(question, self.bridge.config(), project, spoken, previous, self.qa_path, ai_chat)
 
     @staticmethod
     def template_text(project: dict[str, Any], kind: str) -> str:
@@ -632,19 +672,21 @@ class LocalLiveEngine:
                 pass
         return value
 
-    def render_event(self, project: dict[str, Any], kind: str, payload: dict[str, Any]) -> str:
+    def render_event(self, project, kind, payload, reply="") -> str:
         name = str(payload.get("name") or "朋友")
         question = str(payload.get("wen") or "")
-        answer = self.answer_question(question, str(self.bridge.config().get("anchor") or "主播")) if kind == "huifu" else ""
+        answer = reply
         defaults = {
             "huanying": "欢迎&昵称&来到直播间。",
             "guanzhu": "感谢&昵称&的关注。",
             "dianzan": "感谢&昵称&的点赞。",
-            "huifu": "&昵称&，#答案#",
+            "huifu": "#答案#",
             "baoshi": "现在是@时间@，感谢大家陪伴。",
         }
         template = self.template_text(project, kind) or defaults[kind]
-        template = random.choice([part.strip() for part in template.split("$$$") if part.strip()] or [defaults[kind]])
+        template = random.choice(
+            [part.strip() for part in template.split("$$$") if part.strip()] or [defaults[kind]]
+        )
         template = re.sub(
             r"\{([^{}|]+(?:\|[^{}|]+)+)\}",
             lambda match: random.choice(match.group(1).split("|")),
@@ -657,58 +699,136 @@ class LocalLiveEngine:
             "@时间@": str(payload.get("date") or time.strftime("%H点%M分")),
             "#在线人数#": str(payload.get("zbj_num") or "很多"),
         }
-        for key, value in replacements.items():
-            template = template.replace(key, value)
-        return template.strip() or defaults[kind].replace("&昵称&", name).replace("#答案#", answer)
+        # Substitutions in an audience nickname cannot introduce new placeholders.
+        return re.sub(
+            r"&昵称&|@问题@|#答案#|@时间@|#在线人数#", lambda match: replacements[match.group()], template
+        ).strip()
 
     def trigger_event(self, kind: str, payload: dict[str, Any]) -> bool:
-        if kind not in EVENT_TYPES:
-            return False
-        task_id = str(payload.get("task_id") or self.active_task_id or "")
-        with self.lock:
-            if not task_id or self.active_task_id != task_id or task_id not in self.projects:
-                return False
-            now = time.monotonic()
-            minimum = 1.0 if kind == "huifu" else 2.0
-            if now - self.last_event_at.get(kind, -1e9) < minimum:
-                return False
-            self.last_event_at[kind] = now
-            generation = self.generation
-        threading.Thread(
-            target=self._event_worker,
-            args=(kind, task_id, generation, dict(payload)),
-            daemon=True,
-            name=f"dianlan-{kind}-tts",
-        ).start()
-        return True
+        return self.queue_event(kind, payload) == "queued"
 
-    def _event_worker(self, kind: str, task_id: str, generation: int, payload: dict[str, Any]) -> None:
-        try:
-            project, _ = self._task_and_generation(task_id)
-            text = self.render_event(project, kind, payload)
-            item = self._media_item(text, self._voice_config(project))
+    def queue_event(self, kind, payload):
+        if kind not in EVENT_TYPES or not isinstance(payload, dict):
+            return "invalid"
+        lane = "reply" if kind == "huifu" else "other"
+        with self.lock:
+            task_id = str(payload.get("task_id") or self.active_task_id or "")
+            if not task_id or self.active_task_id != task_id:
+                return "inactive"
+            now = time.monotonic()
+            pending = self.events[lane]
+            key = None
+            if lane == "reply":
+                name, question = comment_fields(payload)
+                if not question:
+                    return "empty"
+                if str(self.projects[task_id].get("reply_enabled", True)).lower() in {"false", "0", "off"}:
+                    return "disabled"
+                viewer = str(payload.get("sec_uid") or payload.get("short_id") or "")[:128]
+                key = (normalized(name), viewer, normalized(question))
+                self.recent_questions = {
+                    k: v for k, v in self.recent_questions.items() if v is None or now - v < DUPLICATE_SECONDS
+                }
+                # HTTP may carry a user ID while WS only carries a nickname.
+                if any(
+                    q == key[2] and (uid == viewer if uid and viewer else n == key[0])
+                    for n, uid, q in self.recent_questions
+                ):
+                    self.duplicates += 1
+                    return "duplicate"
+                if len(pending) + len(self.ready_replies) + int(self.inflight_reply is not None) >= REPLY_LIMIT:
+                    self.rejected_full += 1
+                    return "full"
+                self.recent_questions[key] = None
+                payload = dict(payload, name=name or "朋友", wen=question)
+            else:
+                if now - self.last_event_at.get(kind, -1e9) < 2.0 or len(pending) >= 8:
+                    return "limited"
+                self.last_event_at[kind] = now
+            pending.append((kind, dict(payload), key))
+            if lane not in self.workers:
+                self.workers.add(lane)
+                if lane == "reply":
+                    self.reply_started = now
+                threading.Thread(
+                    target=self._drain_events,
+                    args=(lane, task_id, self.generation),
+                    daemon=True,
+                    name=f"dianlan-{lane}",
+                ).start()
+            return "queued"
+
+    def _drain_events(self, lane, task_id, generation):
+        while True:
             with self.lock:
-                if generation != self.generation or self.active_task_id != task_id:
+                if generation != self.generation:
                     return
-            message_type = kind + "_result"
-            self.broadcast(
-                {
-                    "type": message_type,
-                    "event": message_type,
-                    "code": 1,
-                    "content": [self.public_audio(item)],
-                }
-            )
-        except Exception as exc:
-            print(f"{kind} 合成失败:", exc)
-            self.broadcast(
-                {
-                    "type": kind + "_result",
-                    "event": kind + "_result",
-                    "code": 0,
-                    "content": [{"status": 3, "fail_txt": str(exc)[:300], "name": payload.get("name", "")}],
-                }
-            )
+                pending = self.events[lane]
+                if not pending:
+                    self.workers.discard(lane)
+                    self.changed.notify_all()
+                    if lane == "reply" and self.deferred_first and self.clients:
+                        self.kick_first()
+                    return
+                kind, payload, key = pending.popleft()
+                if lane == "reply":
+                    self.inflight_reply = key
+                    self.reply_started = time.monotonic()
+                project = dict(self.projects[task_id])
+                spoken, previous = self.spoken, self.previous_reply
+            try:
+                reply = self.answer_question(payload["wen"], project, spoken, previous) if lane == "reply" else ""
+                text = self.render_event(project, kind, payload, reply)
+                cfg = self._voice_config(project)
+                with self.lock:
+                    if generation != self.generation:
+                        return
+                if lane == "reply":
+                    item = self._media_item(text, dict(cfg, is_comment=True))
+                else:
+                    item = self._background_audio(text, cfg, generation)
+                if not item:
+                    return
+                with self.lock:
+                    if generation != self.generation:
+                        Path(item["local_path"]).unlink(missing_ok=True)
+                        return
+                    if lane == "reply":
+                        self.inflight_reply = None
+                        self.recent_questions[key] = time.monotonic()
+                        self.previous_reply = reply
+                        if not self.clients:
+                            self.ready_replies.append(item)
+                            continue
+                    self._send_event(kind, item)
+            except Exception as exc:
+                with self.lock:
+                    if generation != self.generation:
+                        return
+                    if lane == "reply":
+                        self.inflight_reply = None
+                        self.recent_questions.pop(key, None)
+                    self.last_error = f"{kind} 合成失败：{str(exc)[:200]}"
+                    self.broadcast(
+                        {
+                            "type": kind + "_result",
+                            "event": kind + "_result",
+                            "code": 0,
+                            "content": [
+                                {"status": 3, "fail_txt": self.last_error, "name": payload.get("name", "")}
+                            ],
+                        }
+                    )
+
+    def _send_event(self, kind, item):
+        self.broadcast(
+            {
+                "type": kind + "_result",
+                "event": kind + "_result",
+                "code": 1,
+                "content": [self.public_audio(item)],
+            }
+        )
 
     def record_comment(self, payload: dict[str, Any]) -> None:
         allowed = {
@@ -753,12 +873,15 @@ def create_app(settings: Settings, engine: LocalLiveEngine | None = None) -> tup
     app.mount("/media", StaticFiles(directory=live.media_dir), name="media")
     app.mount("/uploads", StaticFiles(directory=live.upload_dir), name="uploads")
 
-    def authorized(request: Request) -> None:
+    def authenticated(request: Request) -> bool:
         supplied = request.headers.get("token", "")
         authorization = request.headers.get("authorization", "")
         if authorization.lower().startswith("bearer "):
             supplied = authorization[7:].strip()
-        if not hmac.compare_digest(supplied, settings.token):
+        return hmac.compare_digest(supplied.encode(), settings.token.encode())
+
+    def authorized(request: Request) -> None:
+        if not authenticated(request):
             raise HTTPException(status_code=401, detail="本地服务器 Token 不正确")
 
     @app.get("/")
@@ -906,8 +1029,17 @@ def create_app(settings: Settings, engine: LocalLiveEngine | None = None) -> tup
     @app.post("/api/sv.liveTask/submitTaskRecord")
     async def submit_comment(request: Request) -> dict[str, Any]:
         payload = await request_data(request)
+        # Keep legacy anonymous telemetry log-only. It must never trigger model usage.
+        kind = str(payload.get("comment_type", "")).strip().lower()
+        result = "log_only"
+        if (
+            authenticated(request)
+            and payload.get("task_id")
+            and kind in {"", "1", "comment", "chat", "huifu", "评论", "弹幕", "webcastchatmessage"}
+        ):
+            result = live.queue_event("huifu", payload)
         await run_in_threadpool(live.record_comment, payload)
-        return ok({"accepted": True}, "弹幕已接收")
+        return ok({"accepted": True, "reply_queued": result == "queued", "reply_status": result}, "弹幕已接收")
 
     @app.post("/api/local/client-log")
     async def client_log(request: Request) -> dict[str, Any]:
@@ -919,7 +1051,6 @@ def create_app(settings: Settings, engine: LocalLiveEngine | None = None) -> tup
     async def websocket_endpoint(websocket: WebSocket) -> None:
         await websocket.accept()
         client = WSClient(websocket)
-        live.register(client)
         sender = asyncio.create_task(client.sender())
         pinger = asyncio.create_task(client.pinger())
         client.put_nowait({"event": "live.connected", "content": [], "timestamp": int(time.time() * 1000)})
@@ -931,12 +1062,17 @@ def create_app(settings: Settings, engine: LocalLiveEngine | None = None) -> tup
                 except json.JSONDecodeError:
                     client.put_nowait({"code": 0, "event": "live.error", "data": {"message": "消息不是有效 JSON"}})
                     continue
+                if not isinstance(message, dict):
+                    continue
                 message_type = str(message.get("type") or "")
                 if message_type == "auth.frontend":
-                    if not hmac.compare_digest(str(message.get("token") or ""), settings.token):
-                        client.put_nowait({"code": 0, "event": "live.error", "data": {"message": "本地 Token 不正确"}})
+                    if not hmac.compare_digest(str(message.get("token") or "").encode(), settings.token.encode()):
+                        client.put_nowait(
+                            {"code": 0, "event": "live.error", "data": {"message": "本地 Token 不正确"}}
+                        )
                         await websocket.close(code=1008, reason="invalid token")
                         break
+                    initial = not client.authenticated
                     client.authenticated = True
                     client.put_nowait(
                         {
@@ -947,18 +1083,27 @@ def create_app(settings: Settings, engine: LocalLiveEngine | None = None) -> tup
                             "content": [],
                         }
                     )
-                    live.kick_first()
+                    if initial:
+                        live.register(client)
+                        live.kick_first()
                 elif message_type == "pong":
                     continue
+                elif not client.authenticated:
+                    client.put_nowait({"code": 0, "event": "live.error", "data": {"message": "请先登录"}})
                 elif message_type == "live.stop":
                     content = message.get("content") or [{}]
-                    first = content[0] if isinstance(content, list) and content else {}
+                    first = content[0] if isinstance(content, list) else content
+                    if not isinstance(first, dict):
+                        continue
                     live.stop(first.get("task_id"))
                     client.put_nowait({"code": 1, "event": "live.stopped", "type": "live.stopped", "content": []})
                 elif message_type in EVENT_TYPES:
                     content = message.get("content") or [{}]
-                    first = content[0] if isinstance(content, list) and content else {}
-                    live.trigger_event(message_type, first)
+                    for event in content if isinstance(content, list) else [content]:
+                        if live.queue_event(message_type, event) == "full":
+                            client.put_nowait(
+                                {"code": 0, "event": "live.error", "data": {"message": "评论队列已满，请稍后再试"}}
+                            )
         except WebSocketDisconnect:
             pass
         finally:

@@ -63,6 +63,8 @@ Windows 在当前账户的 `%LOCALAPPDATA%\MengyunStudio` 保存 `settings.json`
 
 ## 点蓝 APK 本地服务器模式
 
+[评论优先、双通道去重与话术轮换的安装和联调说明](android_client/docs/评论与话术更新.md)
+
 此模式保留点蓝 APK 的登录、直播任务、声音克隆、AI 写话术、抖音弹幕和手机音频播放流程，只把原云服务器替换为本电脑。它与上面的电脑直播工作台相互独立：服务器模式不会在电脑上调用 `QMediaPlayer` 播音，而是把合成音频 URL 交给 APK 播放。
 
 Android 客户端工程统一位于 `android_client/`：`packages/` 保存安装包，`tools/` 保存构建与验证工具，`build/` 保存中间文件，`docs/` 保存部署说明。双击 `android_client/tools/构建本地客户端.bat` 可按当前电脑地址重新生成客户端。
@@ -78,7 +80,7 @@ Android 客户端工程统一位于 `android_client/`：`packages/` 保存安装
 离线协议测试使用假音频，不访问模型或 TTS 服务：
 
 ```bash
-python test_dianlan_server.py -v
+python -m unittest -v test_dianlan_server test_dianlan_interaction
 ```
 
 ## 离线检查
