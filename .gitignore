@@ -1,9 +1,10 @@
-?????.json
+修复版配置.json
 voice_ref/
 out/
 db/
 __pycache__/
 *.pyc
-
-修复版配置.json
 .venv/
+danmu_profile/
+media/
+直播间链接.txt

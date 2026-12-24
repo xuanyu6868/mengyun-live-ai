@@ -370,7 +370,7 @@ class Studio(QWidget):
         self.columns(a, b, (41, 59))
 
     def messages(self, cfg):
-        self.header(label("仅本地模拟", 13, MUTED))
+        self.header(label("抖音真实弹幕 · 已内置采集", 13, MUTED))
         a, l = card()
         put(
             l,
@@ -394,9 +394,21 @@ class Studio(QWidget):
         self.viewer = field("输入观众昵称", "小云")
         self.event = combo(list(EVENTS.values()))
         self.comment = editor("输入一条模拟评论，例如「3号链接有什么？」")
+        self.dm_room = field("粘贴抖音直播间链接或分享链接", cfg.get("danmu_url", ""))
+        self.dm_start = button(" 启动弹幕采集", "play", "primary", h=38)
+        self.dm_stop = button(" 停止采集", "stop", h=38)
+        self.dm_status = label("未启动")
         self.submit = button(" 发送到弹幕队列", "send", "primary", h=42)
         self.to_live = button(" 查看队列", "right", "link")
         self.to_live.clicked.connect(lambda: self.go(0))
+        put(
+            r,
+            heading("chat", "抖音真实弹幕采集"),
+            note("填入直播间链接后点启动，或直接点开始直播自动采集。"),
+        )
+        form(r, "直播间链接", self.dm_room)
+        put(r, row(self.dm_stop, self.dm_start))
+        put(r, self.dm_status, divider())
         put(
             r,
             heading("chat", "模拟互动"),

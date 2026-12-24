@@ -9,6 +9,7 @@ import socket
 import subprocess
 import sys
 import threading
+import queue
 import time
 import urllib.parse
 import urllib.request
@@ -247,6 +248,8 @@ class MainWindow(QMainWindow):
         u.simulate.clicked.connect(self.start_danmu)
         QShortcut(QKeySequence("Ctrl+D"), self, activated=self.start_danmu)
         u.save_rules.clicked.connect(self.save_rules)
+        u.dm_start.clicked.connect(self.dm_start_manual)
+        u.dm_stop.clicked.connect(lambda: self.dm_stop_collector(manual=True))
         u.submit.clicked.connect(self.simulate)
         u.strategy.currentIndexChanged.connect(self.save_strategy)
         u.qsearch.textChanged.connect(self.filter_questions)
@@ -272,6 +275,8 @@ class MainWindow(QMainWindow):
         self.tick_timer = QTimer(self)
         self.tick_timer.timeout.connect(self.on_tick)
         self.tick_timer.start(250)
+        self._danmu_inbox = queue.Queue()
+        self.start_danmu_http()
         self.refresh_questions()
         self.load_files()
         self.update_controls()
@@ -796,6 +801,115 @@ class MainWindow(QMainWindow):
         if self.push_danmu(u.viewer.text().strip(), k, u.comment.toPlainText().strip()):
             u.comment.clear()
 
+    # ---- 抖音真实弹幕采集 (内置子进程, 调用同目录 danmu_collector.py) ----
+    def _dm_room_url(self):
+        url = self.ui.dm_room.text().strip() if hasattr(self.ui, "dm_room") else ""
+        return url or self.cfg.get("danmu_url", "")
+
+    def dm_start_manual(self):
+        url = self._dm_room_url()
+        if not url:
+            self.ui.dm_status.setText("请先粘贴直播间链接")
+            self.status("请先粘贴抖音直播间链接")
+            return
+        self.persist("直播间链接已保存", danmu_url=url)
+        self.dm_start_collector(url, manual=True)
+
+    def dm_start_auto(self):
+        url = self._dm_room_url()
+        if url:
+            self.dm_start_collector(url, manual=False)
+        else:
+            self.ui.dm_status.setText("未填直播间链接, 未启动真实弹幕")
+
+    def dm_start_collector(self, url, manual=False):
+        proc = getattr(self, "_dm_proc", None)
+        if proc is not None and proc.poll() is None:
+            self.ui.dm_status.setText("采集中 · " + url)
+            return
+        script = BASE / "danmu_collector.py"
+        if not script.exists():
+            self.ui.dm_status.setText("缺少 danmu_collector.py")
+            return
+        try:
+            proc = subprocess.Popen(
+                [sys.executable, "-u", str(script), url],
+                cwd=str(BASE),
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            self._dm_proc = proc
+            self.ui.dm_status.setText("采集中 · " + url)
+            self.status("真实弹幕采集已启动 (会自动打开一个浏览器窗口)")
+        except OSError as e:
+            self.ui.dm_status.setText("启动失败: " + str(e))
+
+    def dm_stop_collector(self, manual=False):
+        proc = getattr(self, "_dm_proc", None)
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+            if hasattr(self.ui, "dm_status"):
+                self.ui.dm_status.setText("已停止采集")
+        self._dm_proc = None
+
+    def closeEvent(self, event):
+        self.dm_stop_collector()
+        super().closeEvent(event)
+
+    def start_danmu_http(self):
+        """本地弹幕接收接口: POST http://127.0.0.1:8765/danmu {"user","type","content"}"""
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        inbox = self._danmu_inbox
+
+        class H(BaseHTTPRequestHandler):
+            def do_POST(self):
+                if self.path.split("?")[0] not in ("/danmu", "/push"):
+                    self.send_response(404); self.end_headers(); return
+                try:
+                    n = int(self.headers.get("Content-Length", 0))
+                    data = json.loads(self.rfile.read(n).decode("utf-8"))
+                    inbox.put((str(data.get("user", ""))[:40], str(data.get("type", "comment")), str(data.get("content", ""))[:200]))
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(b'{"ok":true}')
+                except Exception as e:
+                    self.send_response(400); self.end_headers(); self.wfile.write(str(e).encode())
+
+            def do_GET(self):
+                if self.path.split("?")[0] == "/health":
+                    self.send_response(200); self.end_headers(); self.wfile.write(b"ok")
+                else:
+                    self.send_response(404); self.end_headers()
+
+            def log_message(self, *a):
+                pass
+
+        try:
+            srv = ThreadingHTTPServer(("127.0.0.1", 8765), H)
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            self._danmu_timer = QTimer(self)
+            self._danmu_timer.timeout.connect(self._poll_danmu_inbox)
+            self._danmu_timer.start(400)
+            self.status("真实弹幕接口已就绪 127.0.0.1:8765")
+        except OSError as e:
+            print("弹幕接口端口8765启动失败:", e)
+
+    def _poll_danmu_inbox(self):
+        for _ in range(5):
+            try:
+                user, dtype, content = self._danmu_inbox.get_nowait()
+            except queue.Empty:
+                break
+            if dtype not in EVENTS:
+                dtype = "comment"
+            if dtype == "comment" and not content:
+                continue
+            self.push_danmu(user, dtype, content)
+
     def push_danmu(self, user, dtype, content):
         if not user or (not content and dtype == "comment"):
             self.status("请填写观众昵称和评论内容")
@@ -1021,6 +1135,7 @@ class MainWindow(QMainWindow):
         self.ui.now.setText("正在准备播报")
         self.update_controls()
         self.status("本地播报已启动")
+        self.dm_start_auto()
 
     def zb_set_paused(self, paused):
         if not self.running or self.paused == paused:
@@ -1051,6 +1166,7 @@ class MainWindow(QMainWindow):
         self.prepare_scripts()
         self.update_controls()
         self.status("直播已停止")
+        self.dm_stop_collector()
 
     def clear_queue(self, i):
         if i == 2:
@@ -1221,3 +1337,4 @@ if __name__ == "__main__":
         selftest(win, app)
     else:
         sys.exit(app.exec())
+
