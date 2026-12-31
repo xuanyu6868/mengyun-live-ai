@@ -128,8 +128,10 @@ function dlEnqueue(queue,item) {
   if(existing<0)queue.push(item);else queue[existing]=item;
 }
 let dlUntil=0,dlPending=null;
+const dlPendingAnnounces = new Set();
 function dlResetGap() {
   dlSession++;
+  dlPendingAnnounces.clear();
   dlReplyRequest=null;
   dlUntil=0;
   clearTimeout(dlPending);
@@ -247,4 +249,165 @@ async function dlCheckReplies(task_id,dispatch){
   }catch(_){
     // Keep the current audio playing during a temporary network failure.
   }finally{if(dlReplyRequest===ticket)dlReplyRequest=null}
+}
+
+// Local-first prefetch helpers (outer module scope only: no store-local refs here!).
+const dlPrefetchCache = new Map(), dlPrefetchLoading = new Set(), dlPrefetchCbs = new Map(), dlIePending = new Set();
+function dlLogTo(loc, msg) {
+  try {
+    uni.request({url: I + "/api/local/client-log", method: "POST",
+      header: {"Content-Type": "application/json"},
+      data: {level: "info", location: loc, args: [String(msg)]}});
+  } catch (_) {}
+}
+function dlFlushPrefetch(url) {
+  const cbs = dlPrefetchCbs.get(url) || [];
+  dlPrefetchCbs.delete(url);
+  cbs.forEach(fn => {
+    try { fn(true); } catch (e) { dlLogTo("prefetch_dl_err", String(e)); }
+  });
+}
+function dlPrefetchScript(url, cb) {
+  url = String(url || "").trim();
+  if (!/^https?:\/\//.test(url)) { if (cb) cb(false); return; }
+  if (typeof cb === "function") {
+    if (dlPrefetchCache.has(url)) { cb(true); return; }
+    if (!dlPrefetchCbs.has(url)) dlPrefetchCbs.set(url, []);
+    dlPrefetchCbs.get(url).push(cb);
+  } else if (dlPrefetchCache.has(url) || dlPrefetchLoading.has(url)) {
+    return;
+  }
+  if (dlPrefetchLoading.has(url)) return;
+  dlPrefetchLoading.add(url);
+  const t0 = Date.now();
+  let tries = 0, lastReason = "";
+  const attempt = () => {
+    tries++;
+    dlEnsureLan(() => {
+      const viaLan = !!dlLanBase && dlLanFetchUrl(url) !== url;
+      const download = (target, fromLan) => {
+        try {
+          uni.downloadFile({
+            url: target,
+            timeout: 18000,
+            success: res => {
+              if (res.statusCode === 200 && res.tempFilePath) {
+                dlPrefetchCache.set(url, res.tempFilePath);
+                if (dlPrefetchCache.size > 16) dlPrefetchCache.delete(dlPrefetchCache.keys().next().value);
+                dlPrefetchLoading.delete(url);
+                dlLogTo("prefetch_dl", JSON.stringify({ev: "ok", ms: Date.now() - t0, tries, lan: fromLan ? 1 : 0}));
+                dlFlushPrefetch(url);
+                return;
+              }
+              if (fromLan) return download(url, false);
+              lastReason = "http_" + res.statusCode;
+              retry();
+            },
+            fail: err => {
+              if (fromLan) return download(url, false);
+              lastReason = String((err && err.errMsg) || err || "fail").slice(0, 80);
+              retry();
+            }
+          });
+        } catch (e) {
+          if (fromLan) return download(url, false);
+          lastReason = String(e).slice(0, 60);
+          retry();
+        }
+      };
+      download(viaLan ? dlLanFetchUrl(url) : url, viaLan);
+    });
+  };
+  const retry = () => {
+    if (tries === 1 || tries % 3 === 0) dlLogTo("prefetch_dl", JSON.stringify({ev: "retry", ms: Date.now() - t0, tries, r: lastReason}));
+    setTimeout(attempt, tries >= 8 ? 3000 : 1200);
+  };
+  attempt();
+}
+function dlAudioSrc(url) {
+  url = String(url || "").trim();
+  return dlPrefetchCache.get(url) || url;
+}
+function dlDeferLocalIe(url, retryFn) {
+  if (dlIePending.has(url)) return;
+  dlIePending.add(url);
+  const session = dlSession;
+  dlLogTo("prefetch_dl", JSON.stringify({ev: "defer_ie", cache: dlPrefetchCache.size}));
+  dlPrefetchScript(url, () => {
+    dlIePending.delete(url);
+    if (session !== dlSession || !dlPrefetchCache.has(url)) return;
+    try { retryFn(); } catch (e) { dlLogTo("prefetch_dl_err", String(e)); }
+  });
+}
+
+// LAN direct media download: bypass slow public tunnel when the phone can reach the PC on Wi-Fi.
+let dlLanBase = "", dlLanCheckedAt = 0, dlLanProbing = false, dlLanWaiters = [];
+function dlLanFetchUrl(url) {
+  if (!dlLanBase) return url;
+  const m = /^https?:\/\/[^/]+(\/.*)?$/i.exec(String(url || ""));
+  return m ? dlLanBase + (m[1] || "/") : url;
+}
+function dlEnsureLan(cb) {
+  const now = Date.now();
+  if (dlLanBase && now - dlLanCheckedAt < 60000) { cb(true); return; }
+  dlLanWaiters.push(cb);
+  if (dlLanProbing) return;
+  dlLanProbing = true;
+  const finish = (ok, base) => {
+    dlLanBase = ok && base ? String(base).replace(/\/+$/, "") : "";
+    dlLanCheckedAt = ok ? Date.now() : 0;
+    dlLanProbing = false;
+    const list = dlLanWaiters.splice(0);
+    list.forEach(fn => { try { fn(ok); } catch (_) {} });
+  };
+  const probe = base => {
+    if (!base) { finish(false); return; }
+    try {
+      uni.request({
+        url: String(base).replace(/\/+$/, "") + "/health", method: "GET", timeout: 1500,
+        success: res => {
+          if (res && res.statusCode === 200 && res.data && res.data.ok !== false) finish(true, base);
+          else finish(false);
+        },
+        fail: () => finish(false)
+      });
+    } catch (_) { finish(false); }
+  };
+  if (dlLanBase) { probe(dlLanBase); return; }
+  try {
+    uni.request({
+      url: I + "/health", method: "GET", timeout: 4000,
+      success: res => probe(res && res.data && res.data.lan_base),
+      fail: () => finish(false)
+    });
+  } catch (_) { finish(false); }
+}
+
+// Download a reply/announcement locally BEFORE pausing main narration, then interrupt immediately.
+function dlQueueAnnounce(queue, item, play) {
+  if (dlPrefetchCache.has(item.url)) { play(); return; }
+  if (dlPendingAnnounces.has(item)) return;
+  dlPendingAnnounces.add(item);
+  const session = dlSession, started = Date.now();
+  dlPrefetchScript(item.url);
+  const tick = () => {
+    if (session !== dlSession) { dlPendingAnnounces.delete(item); return; }
+    if (dlPrefetchCache.has(item.url)) {
+      dlPendingAnnounces.delete(item);
+      play();
+      return;
+    }
+    if (queue.indexOf(item) < 0) { dlPendingAnnounces.delete(item); return; }
+    if (Date.now() - started > 20000) {
+      dlPendingAnnounces.delete(item);
+      const index = queue.indexOf(item);
+      if (index >= 0) queue.splice(index, 1);
+      return;
+    }
+    setTimeout(tick, 200);
+  };
+  if (dlPrefetchCache.has(item.url)) {
+    dlPendingAnnounces.delete(item);
+    play();
+  } else setTimeout(tick, 200);
 }

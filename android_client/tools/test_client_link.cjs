@@ -27,7 +27,7 @@ const ctx={
   e:vue,$t:"Slider",H:()=>({user:{},fetchUserInfo:noop}),ee:()=>({start:noop}),Vt:()=>store,At:noop,
   l:x=>hooks.load=x,r:x=>hooks.show=x,s:noop,o:id,It:"Float",u:"Tab",f:"Icon",n:noop,
   uni:{navigateTo:({url})=>routes.push(url),redirectTo:({url})=>routes.push(url),navigateBack:()=>routes.pop(),showLoading:noop,hideLoading:noop,showToast:m=>messages.push(m.title),showModal:m=>messages.push(m.content),
-       getStorageSync:noop,getSystemInfoSync:()=>({windowWidth:390})},
+       getStorageSync:noop,getSystemInfoSync:()=>({windowWidth:390}),downloadFile:o=>{if(o.success)o.success({statusCode:200,tempFilePath:"local://" + o.url});if(o.complete)o.complete()}},
   Bt:async()=>voices,Y:async()=>({code:1,data:config}),
   R:async(path,data)=>{requests.push({path,data});return {code:1,data:{task_id:21}}},
   B:async(path,opts)=>{requests.push({path,opts});return {code:422,msg:"验证失败"}}

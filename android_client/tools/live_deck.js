@@ -81,6 +81,8 @@ function dlDeckRender(v,s,act){
        v.createElementVNode("input",{class:"dk-address",placeholder:"抖音直播间链接或房间号",value:s.address||"",disabled:s.connected||s.connecting,onInput:event=>act("address",String(event.detail.value||""))},null),
        box("btn cancel alone",[txt("btnText",s.connected||s.connecting?"断开弹幕":"连接弹幕")],open("connect")),
        txt("help","修改直播间地址前，请先断开弹幕连接。"),
+       box("btn primary alone",[txt("btnText","显示系统悬浮窗")],open("float")),
+       txt("help","把「AI直播中」悬浮窗显示到抖音等其他应用上层。"),
        box("btn cancel alone",[txt("btnText","发送测试评论")],open("simulate")),
        txt("help","无需连接抖音。按本场设置生成并播放，可能调用电脑配置的模型。"),
        box("btn primary alone",[txt("btnText","完成")],open("sheet","")));

@@ -90,11 +90,14 @@ class Settings:
     token: str = "mengyun-dianlan-local-token"
 
     ai_rewrite: bool = False
+    continuous_narration: bool = False
     vision_model: str = ""
 
     def resolved(self) -> "Settings":
         if not isinstance(self.ai_rewrite, bool):
             raise ValueError("ai_rewrite 必须是布尔值")
+        if not isinstance(self.continuous_narration, bool):
+            raise ValueError("continuous_narration 必须是布尔值")
         base = self.public_base_url.strip().rstrip("/")
         if not base:
             base = f"http://{lan_ip()}:{self.port}"
@@ -442,10 +445,12 @@ class LocalLiveEngine(VoiceServices):
                 "synthesizing": self.main_synth_job is not None,
                 "first_pushed": self.first_pushed,
                 "last_error": self.last_error,
+                "last_error_detail": getattr(self, "last_error_detail", ""),
                 "projects": len(self.projects),
                 "voices": len(self.list_voices()),
                 "websocket_clients": len(self.clients),
                 "public_base_url": self.settings.public_base_url,
+                "lan_base": self.lan_base_url(),
             }
 
     def _holding_main(self):
@@ -460,7 +465,20 @@ class LocalLiveEngine(VoiceServices):
     split_script = staticmethod(script_lines)
 
     def _media_item(self, text: str, config: dict[str, Any]) -> dict[str, Any]:
-        source = Path(self.bridge.synthesize(text, config))
+        last_exc = None
+        source = None
+        for attempt in range(3):
+            try:
+                source = Path(self.bridge.synthesize(text, config))
+                break
+            except Exception as exc:
+                last_exc = exc
+                if isinstance(exc, ValueError):
+                    raise
+                if attempt < 2:
+                    time.sleep(1.5 * (attempt + 1))
+        if source is None:
+            raise last_exc
         if not source.is_file():
             raise RuntimeError("语音合成服务未返回音频文件")
         suffix = (
@@ -479,9 +497,13 @@ class LocalLiveEngine(VoiceServices):
             "local_path": str(target),
         }
 
-    @staticmethod
-    def public_audio(item: dict[str, Any]) -> dict[str, Any]:
-        return {key: value for key, value in item.items() if key not in ("local_path", "cohost_path")}
+    def lan_base_url(self) -> str:
+        return f"http://{lan_ip()}:{self.settings.port}"
+
+    def public_audio(self, item: dict[str, Any]) -> dict[str, Any]:
+        data = {key: value for key, value in item.items() if key not in ("local_path", "cohost_path")}
+        data["lan_base"] = self.lan_base_url()
+        return data
 
     def _background_audio(self, text, cfg, generation):
         # Replies use their own single worker. GPT-SoVITS itself already serializes calls.
@@ -500,7 +522,8 @@ class LocalLiveEngine(VoiceServices):
             key = self.active_task_id if task_id is None else str(task_id)
             if not key or key not in self.projects or self.active_task_id != key:
                 return
-            if len(self.main_queue) >= 2:
+            queue_target = 3 if getattr(self.settings, "continuous_narration", False) else 2
+            if len(self.main_queue) >= queue_target:
                 return
             if self.main_synth_job is not None:
                 self.main_job_first = self.main_job_first or first
@@ -525,16 +548,39 @@ class LocalLiveEngine(VoiceServices):
             cfg = self._voice_config(project)
             mode = project.get("aimode")
             rewrite = mode == "全拟人" or (not mode and self.settings.ai_rewrite)
-            for _ in cycle.lines:
-                candidate = cycle.take(dict(cfg, instructions=project.get("wenanbuchong", "")), ai_chat,
-                                       rewrite, original_only=mode == "原文")
-                text = spoken_text(project, candidate)
-                if text:
-                    break
-                cycle.commit("")
+            continuous = bool(getattr(self.settings, "continuous_narration", False))
+            if continuous:
+                # Merge natural lines into one long TTS pass for seamless narration prosody.
+                pieces = []
+                total_chars = 0
+                for _ in range(min(len(cycle.lines), 24)):
+                    candidate = cycle.take(dict(cfg, instructions=project.get("wenanbuchong", "")), ai_chat,
+                                          rewrite, original_only=mode == "原文")
+                    piece = spoken_text(project, candidate)
+                    cycle.commit(candidate)
+                    if not piece:
+                        continue
+                    if pieces and not pieces[-1].endswith(("。", "！", "？", "；", "!", "?", "，", ",", "、", "：", ":")):
+                        pieces[-1] += "，"
+                    pieces.append(piece)
+                    total_chars += len(piece)
+                    # Keep main TTS passes moderate so reply synthesis never waits too long on SOVITS_LOCK.
+                    if total_chars >= 70:
+                        break
+                text = "".join(pieces)
+            else:
+                for _ in cycle.lines:
+                    candidate = cycle.take(dict(cfg, instructions=project.get("wenanbuchong", "")), ai_chat,
+                                           rewrite, original_only=mode == "原文")
+                    text = spoken_text(project, candidate)
+                    if text:
+                        break
+                    cycle.commit("")
             if not text:
                 raise ValueError("话术被违禁词全部过滤，请修改话术")
             item = self._background_audio(text, cfg, generation)
+            if continuous:
+                item = self._compress_narration(item)
             if not item:
                 return
             item["kind"] = "main"
@@ -550,7 +596,10 @@ class LocalLiveEngine(VoiceServices):
                         if item.get(field):
                             Path(item[field]).unlink(missing_ok=True)
                     return
-                cycle.commit(text)
+                if not continuous:
+                    cycle.commit(text)
+                self.last_error = ""
+                self.last_error_detail = ""
                 if self.main_job_first and not self.first_pushed and self.clients:
                     if self._holding_main():
                         self.deferred_first = True
@@ -560,8 +609,16 @@ class LocalLiveEngine(VoiceServices):
                 else:
                     self.main_queue.append(item)
         except Exception as exc:
+            import traceback
+            detail = f"{type(exc).__name__}: {exc}"[:300]
+            try:
+                with open(BASE / "dianlan_server.log", "a", encoding="utf-8") as _lf:
+                    _lf.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] TTS/job error (detail: {detail})\n" + traceback.format_exc() + "\n")
+            except OSError:
+                pass
             with self.lock:
                 if generation == self.generation:
+                    self.last_error_detail = detail
                     self.last_error = str(exc)[:200] if isinstance(exc, ValueError) else "语音合成失败，请检查电脑端语音服务"
                     self.broadcast({"type": "huashu_youhua_result", "event": "huashu_youhua_result", "code": 0,
                                     "content": [{"status": 3, "fail_txt": self.last_error}]})
@@ -570,6 +627,37 @@ class LocalLiveEngine(VoiceServices):
                 if self.main_synth_job == job:
                     self.main_synth_job = None
                     self.main_job_first = False
+        if getattr(self.settings, "continuous_narration", False):
+            self.schedule_main(task_id)
+
+    def _compress_narration(self, item: dict[str, Any] | None, bitrate: str = "16k") -> dict[str, Any] | None:
+        """Re-encode Edge MP3 narration to compact 16kbps mono MP3 so remote phones prefetch well ahead of playback."""
+        if not item or not item.get("local_path"):
+            return item
+        src = Path(item["local_path"])
+        if src.suffix.lower() not in (".mp3", ".wav") or not src.is_file():
+            return item
+        tag = "v16" if bitrate == "16k" else bitrate
+        out = self.media_dir / (src.stem + f"-{tag}.mp3")
+        try:
+            import subprocess
+            from imageio_ffmpeg import get_ffmpeg_exe
+            subprocess.run(
+                [get_ffmpeg_exe(), "-y", "-v", "error", "-nostdin", "-i", str(src),
+                 "-ac", "1", "-ar", "22050", "-b:a", bitrate, "-codec:a", "libmp3lame", str(out)],
+                check=True, capture_output=True, timeout=30,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            if out.is_file() and out.stat().st_size > 500:
+                url = self.public_file("media", out.name)
+                item = dict(item, mp3=url, audio_url=url, local_path=str(out))
+                try:
+                    src.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        except Exception:
+            pass
+        return item
 
     def _send_main(self, item):
         self._delivered(item)
@@ -649,8 +737,8 @@ class LocalLiveEngine(VoiceServices):
             "有需要的朋友可以点开商品链接查看规格和详情，喜欢的话再下单。"
         ), False
 
-    def answer_question(self, question, project, spoken, previous):
-        return answer(question, self.bridge.config(), project, spoken, previous, self.qa_path, ai_chat)
+    def answer_question(self, question, project, spoken, previous, nickname=""):
+        return answer(question, self.bridge.config(), project, spoken, previous, self.qa_path, ai_chat, nickname=nickname)
 
     @staticmethod
     def template_text(project: dict[str, Any], kind: str) -> str:
@@ -677,6 +765,8 @@ class LocalLiveEngine(VoiceServices):
             "baoshi": "现在是@时间@，感谢大家陪伴。",
         }
         template = self.template_text(project, kind) or defaults[kind]
+        if kind == "huifu" and "#答案#" not in template:
+            return str(answer or "").strip()
         template = random.choice(
             [part.strip() for part in template.split("$$$") if part.strip()] or [defaults[kind]]
         )
@@ -790,7 +880,7 @@ class LocalLiveEngine(VoiceServices):
                 project = dict(self.projects[task_id])
                 spoken, previous = self.spoken, self.previous_reply
             try:
-                reply = self.answer_question(payload["wen"], project, spoken, previous) if lane == "reply" else ""
+                reply = self.answer_question(payload["wen"], project, spoken, previous, payload.get("name", "")) if lane == "reply" else ""
                 text = spoken_text(project, self.render_event(project, kind, payload, reply))
                 if not text:
                     raise ValueError("互动内容已被过滤")
@@ -799,7 +889,9 @@ class LocalLiveEngine(VoiceServices):
                     if generation != self.generation:
                         return
                 if lane == "reply":
-                    item = self._media_item(text, dict(cfg, is_comment=True))
+                    item = self._compress_narration(
+                        self._media_item(text, dict(cfg, is_comment=True)), bitrate="32k"
+                    )
                     item["kind"] = "huifu"
                 else:
                     item = self._background_audio(text, cfg, generation)
@@ -929,7 +1021,7 @@ def create_app(settings: Settings, engine: LocalLiveEngine | None = None) -> tup
 
     @app.get("/health")
     async def health() -> dict[str, Any]:
-        return {"ok": True, "time": utc_now(), "status": live.status()}
+        return {"ok": True, "time": utc_now(), "lan_base": live.lan_base_url(), "status": live.status()}
 
     @app.get("/api/local/status", dependencies=[Depends(authorized)])
     async def local_status() -> dict[str, Any]:
@@ -1247,6 +1339,7 @@ def main() -> None:
     parser.add_argument("--host")
     parser.add_argument("--port", type=int)
     parser.add_argument("--public-base-url")
+    parser.add_argument("--continuous-narration", action="store_true", help="按长块连续合成主播参考话术")
     parser.add_argument("--check", action="store_true", help="只检查配置并打印 APK 连接地址")
     args = parser.parse_args()
     settings = load_settings(args.config)
@@ -1256,6 +1349,7 @@ def main() -> None:
             "host": args.host,
             "port": args.port,
             "public_base_url": args.public_base_url,
+            "continuous_narration": True if args.continuous_narration else None,
         }.items()
         if value is not None
     }

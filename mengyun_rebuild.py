@@ -53,7 +53,7 @@ DANMU_PORT = 8765
 VOICES = [
     "zh-CN-XiaoxiaoNeural",
     "zh-CN-XiaoyiNeural",
-    "zh-CN-XiaohanNeural",
+    "zh-CN-XiaoxuanNeural",
     "zh-CN-YunxiNeural",
 ]
 # ---------------- 工具函数 ----------------
@@ -114,7 +114,7 @@ def tts_save(text, voice_idx, cfg, path):
     if cfg.get("proxy"):
         kw["proxy"] = cfg["proxy"]
     tts = edge_tts.Communicate(text, voice, **kw)
-    asyncio.run(tts.save(str(path)))
+    asyncio.run(asyncio.wait_for(tts.save(str(path)), timeout=45))
 
 
 SOVITS_LOCK = threading.Lock()
@@ -130,9 +130,10 @@ def sovits_save(text, cfg, path):
         "prompt_lang": "zh",
         "media_type": "wav",
         "speed_factor": max(0.5, min(2.0, 1 + prosody(text, cfg)[0] / 100)),
-        "top_k": 15,
-        "top_p": 1,
-        "temperature": 1,
+        "top_k": 30,
+        "top_p": 0.92,
+        "temperature": 1.1,
+        "text_split_method": "cut3",
     }
     url = cfg["sovits_url"] + "/tts?" + urllib.parse.urlencode(params)
     req = urllib.request.Request(url)
@@ -1587,7 +1588,7 @@ class MainWindow(QMainWindow):
                 idx = random.randrange(len(self.hs_queue)) if mode == 2 else 0
                 script, src = self.hs_queue.pop(idx)
                 self.hs_queue.append((script, src))
-                self.parts.extend(script_parts(script))
+                self.parts.extend(script_parts(script, limit=80))
             text = self.parts.popleft()
             more = bool(self.parts)
             if mode == 1:
@@ -1644,8 +1645,12 @@ def ensure_sovits_server(cfg):
 
     if ready():
         return
+    cmd = [str(exe), "api_v2.py", "-a", url.hostname, "-p", str(port)]
+    tuned_cfg = folder / "mengyun_train" / "tts_infer_mengyun.yaml"
+    if tuned_cfg.is_file():
+        cmd += ["-c", str(tuned_cfg)]
     subprocess.Popen(
-        [str(exe), "api_v2.py", "-a", url.hostname, "-p", str(port)],
+        cmd,
         cwd=folder,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )

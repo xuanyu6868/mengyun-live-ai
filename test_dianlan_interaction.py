@@ -267,7 +267,7 @@ class InteractionTest(unittest.TestCase):
                 "直接给结论",
             ):
                 self.assertIn(phrase, prompt)
-            self.assertEqual(chat.call_args.kwargs["timeout"], 6)
+            self.assertEqual(chat.call_args.kwargs["timeout"], 10)
             self.assertEqual(
                 self.live.render_event(
                     {"huifu": {"text": "&昵称&，#答案#"}},
@@ -276,6 +276,15 @@ class InteractionTest(unittest.TestCase):
                     result,
                 ),
                 "小明，大杯十二块。",
+            )
+            self.assertEqual(
+                self.live.render_event(
+                    {"huifu": {"text": "像真人接话，不要固定模板"}},
+                    "huifu",
+                    {"name": "小明", "wen": "价格"},
+                    result,
+                ),
+                "大杯十二块。",
             )
 
 

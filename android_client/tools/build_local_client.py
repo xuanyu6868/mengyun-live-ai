@@ -32,7 +32,7 @@ ORIGINAL_SUBMIT = "https://max.30k.cc/api/sv.liveTask/submitTaskRecord"
 CREATE_BUTTON_ORIGINAL = 'const E=e.ref(!1),N=e.ref(!1),x=e.ref("")'
 CREATE_BUTTON_FIXED = 'const E=e.ref(!0),N=e.ref(!1),x=e.ref("")'
 LOG_FUNCTION_ORIGINAL = 'function n(e,t,...n){uni.__log__?uni.__log__(e,t,...n):console[e].apply(console,[...n,t])}'
-LOG_FUNCTION_FIXED = 'function n(e,t,...n){try{if("undefined"!=typeof I&&I&&/douyin-client|danmu.ts|socket.ts/.test(t))try{uni.request({url:I+"/api/local/client-log",method:"POST",header:{"Content-Type":"application/json"},data:{level:e,location:t,args:n}})}catch{}uni.__log__?uni.__log__(e,t,...n):console[e].apply(console,[...n,t])}catch{}}'
+LOG_FUNCTION_FIXED = 'function n(e,t,...n){try{if(e!=="log"&&"undefined"!=typeof I&&I&&/douyin-client|danmu.ts|socket.ts/.test(t))try{uni.request({url:I+"/api/local/client-log",method:"POST",header:{"Content-Type":"application/json"},data:{level:e,location:t,args:n}})}catch{}uni.__log__?uni.__log__(e,t,...n):console[e].apply(console,[...n,t])}catch{}}'
 FLOAT_UI_REPLACEMENTS = (
     ('setBackgroundColor(p.parseColor("#1a0f2e")),b.', 'setBackgroundColor(p.parseColor("#101620")),b.'),
     ('setBackgroundColor(e.parseColor("#1a0f2e"))', 'setBackgroundColor(e.parseColor("#101620"))'),

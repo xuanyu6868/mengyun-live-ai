@@ -51,7 +51,7 @@ def local_answer(path, question, previous):
     return None
 
 
-def answer(question, config, project, recent, previous, qa_path, chat):
+def answer(question, config, project, recent, previous, qa_path, chat, nickname=""):
     cfg = dict(config)
     for key in ("anchor", "reply_style", "product_notes", "strategy"):
         if project.get(key) not in (None, ""):
@@ -64,8 +64,19 @@ def answer(question, config, project, recent, previous, qa_path, chat):
     if mode != "1" and cfg.get("key"):
         for field in ("anchor", "reply_style", "product_notes"):
             cfg[field] = str(cfg.get(field) or "")
-        prompt = reply_prompt(question, cfg, recent, previous)
-        result = spoken_reply(chat(prompt, cfg, timeout=6))
+        raw_rule = project.get("huifu")
+        if isinstance(raw_rule, str) and raw_rule.strip().startswith("{"):
+            try:
+                raw_rule = json.loads(raw_rule).get("text", "")
+            except ValueError:
+                raw_rule = ""
+        elif isinstance(raw_rule, dict):
+            raw_rule = raw_rule.get("text", "")
+        rule = str(raw_rule or "").strip()
+        if "#答案#" in rule or "$$$" in rule or "&昵称&" in rule:
+            rule = ""
+        prompt = reply_prompt(question, cfg, recent, previous, nickname=nickname, instructions=rule)
+        result = spoken_reply(chat(prompt, cfg, timeout=10))
         if result:
             return result
     return fallback_reply(question, previous)
@@ -78,7 +89,7 @@ def script_lines(text):
     )
     lines = []
     for sentence in re.split(r"\n+|(?<=[。！？!?；;])\s*", text):
-        for part in script_parts(sentence.strip(" \t,，")):
+        for part in script_parts(sentence.strip(" \t,，"), limit=80):
             if part and (not lines or normalized(part) != normalized(lines[-1])):
                 lines.append(part)
     return lines or [text]

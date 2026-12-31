@@ -67,6 +67,8 @@ function dlConsolePage(v){
  return v.defineComponent({__name:"console",setup(){
    At();
    const live=Vt(), ui=v.ref({sheet:"",address:live.liveId||""});
+   const tryFloat=()=>{try{if(dlActiveSession(live)&&!live.systemFloatActive)live.dlShowSystemFloat?.()}catch{}};
+   // Only open system float explicitly via float button; avoid covering the in-app console.
    let busy=false,stopping=false;
    function act(key,value){
      const state=ui.value;
@@ -77,6 +79,7 @@ function dlConsolePage(v){
      if(key==="sheet"){state.sheet=value;if(value==="settings")state.address=live.liveId||""}
      if(key==="read"){state.back=state.sheet==="queue";state.read=value;state.sheet="read"}
      if(key==="address")state.address=value;
+     if(key==="float"){try{live.dlShowSystemFloat?.();uni.showToast({title:"已请求显示系统悬浮窗",icon:"none",duration:1500})}catch{}return}
      if(key==="simulate")return dlSimulate(live);
      if(key==="connect"){
        if(busy)return;

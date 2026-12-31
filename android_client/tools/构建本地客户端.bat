@@ -8,7 +8,7 @@ echo 正在把 APK 服务器设置为 %SERVER%
 python "%~dp0build_local_client.py" --server "%SERVER%"
 if errorlevel 1 goto failed
 echo.
-echo 打包完成。若修改了 IP，请同步修改 D:\mengyun-live-ai\dianlan_config.json 的 public_base_url。
+echo 打包完成。若修改了 IP，请同步修改 项目目录下的 dianlan_config.json 的 public_base_url。
 pause
 exit /b 0
 :failed
