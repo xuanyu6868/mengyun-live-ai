@@ -18,7 +18,7 @@
 
 ## 构建与验证
 
-1. 把对应版本的未修改原包放在 `android_client/packages/dianlan-base.apk`。为覆盖安装保留原有本地签名库和密码，不要提交到仓库。
+1. 未修改原包已上传到仓库 Release `apk-20261224` 的 `dianlan-base.apk` 附件；放在 `android_client/packages/dianlan-base.apk` 使用，缺失时打包脚本会自动下载并校验 SHA-256，不直接提交进 git 文件树。为覆盖安装保留原有本地签名库和密码，不要提交到仓库。
 2. 按原工程要求准备 Python、JDK 和 Android 构建工具。在项目根目录按实际服务器地址运行构建命令，或运行 `android_client/tools/构建本地客户端.bat`。
 
 ```powershell

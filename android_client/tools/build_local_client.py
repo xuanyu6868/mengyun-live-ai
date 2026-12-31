@@ -12,6 +12,7 @@ import subprocess
 import sys
 import zipfile
 from pathlib import Path
+import urllib.request
 from urllib.parse import urlsplit
 
 if __package__:
@@ -25,6 +26,8 @@ PROJECT_DIR = BASE.parent
 PACKAGES_DIR = PROJECT_DIR / "packages"
 BUILD_DIR = PROJECT_DIR / "build"
 DEFAULT_INPUT = PACKAGES_DIR / "dianlan-base.apk"
+BASE_APK_URL = "https://github.com/xuanyu6868/mengyun-live-ai/releases/download/apk-20261224/dianlan-base.apk"
+BASE_APK_SHA256 = "ac101a6dd73290b774bf7146b813736168005a213cd6185cce28f48e60c90f41"
 RELEASE_INPUT = PACKAGES_DIR / "dianlan-mengyun-local-20261224.apk"
 RELEASE_SHA256 = "5db4c11ab4fcc01d6f5ec8b9eb7b05298cf61ac1ff3f6f039eef6490b9ff97e9"
 DEFAULT_OUTPUT = PACKAGES_DIR / "点蓝智能数字人-高级设置-v2.apk"
@@ -255,6 +258,27 @@ def restore_release(source: Path, destination: Path) -> Path:
     return destination
 
 
+def download_base_apk(target: Path) -> None:
+    """Fetch the verified base APK from the repository Release when not present locally."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temp = target.with_name(target.name + ".download")
+    try:
+        curl = shutil.which("curl.exe") or shutil.which("curl")
+        if curl:
+            subprocess.run(
+                [curl, "-L", "--fail", "--silent", "--show-error", "--retry", "2", "--connect-timeout", "20", "--max-time", "600", "-o", str(temp), BASE_APK_URL],
+                check=True,
+            )
+        else:
+            with urllib.request.urlopen(BASE_APK_URL, timeout=120) as resp, temp.open("wb") as out:
+                shutil.copyfileobj(resp, out)
+        if sha256(temp) != BASE_APK_SHA256:
+            raise RuntimeError("下载的基础 APK 哈希校验不一致")
+        temp.replace(target)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, default=DEFAULT_INPUT)
@@ -268,6 +292,8 @@ def main() -> None:
     args = parser.parse_args()
 
     source = args.input.resolve()
+    if source == DEFAULT_INPUT.resolve() and not source.exists():
+        download_base_apk(source)
     if source == DEFAULT_INPUT.resolve() and not source.exists() and RELEASE_INPUT.is_file():
         source = RELEASE_INPUT.resolve()
     output = args.output.resolve()
