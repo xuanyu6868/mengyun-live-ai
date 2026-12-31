@@ -46,7 +46,6 @@ class DianlanServerTest(unittest.TestCase):
         self.settings = Settings(
             public_base_url="http://127.0.0.1:8766",
             account="13800000000",
-            password="mengyun123",
             token="test-local-token",
         ).resolved()
         self.bridge = FakeBridge(self.root)
@@ -91,10 +90,20 @@ class DianlanServerTest(unittest.TestCase):
             time.sleep(0.02)
         self.fail("本地服务器没有及时生成音频")
 
+    def test_initial_local_settings_persist(self):
+        from dianlan_server import load_settings
+        from unittest.mock import patch
+        with patch.dict("os.environ", {}, clear=True):
+            path = self.root / "settings.json"
+            initial = load_settings(path)
+            again = load_settings(path)
+            self.assertEqual((initial.token, initial.password), (again.token, again.password))
+            self.assertNotEqual(initial.token, load_settings(self.root / "second.json").token)
+
     def test_login_user_and_fixed_local_account(self):
         response = self.client.post(
             "/api/Login/in",
-            data={"account": "13800000000", "password": "mengyun123"},
+            data={"account": "13800000000", "password": self.settings.password},
         )
         body = response.json()
         self.assertEqual(body["code"], 1)
@@ -197,7 +206,8 @@ class DianlanServerTest(unittest.TestCase):
             self.assertEqual(ws.receive_json()["event"], "live.error")
             self.assertIsNone(post("Business2/index", task_id=tid, session_id=run, reply_only=True)["data"])
             self.assertEqual(self.wait_for_audio(tid)["segment_text"], "第二段。")
-            new_run = post("project/restart", task_id=tid)["data"]["session_id"]
+            self.assertEqual(post("project/restart", task_id=tid)["code"], 409)
+            new_run = post("project/restart", task_id=tid, takeover_session=run)["data"]["session_id"]
             self.assertNotEqual(run, new_run)
             self.assertEqual(ws.receive_json()["event"], "live.stopped")
         for path in ("project/stop", "Business2/index"):

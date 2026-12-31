@@ -448,7 +448,9 @@ async function run(act){
  case 'startNow':{
  if(demo){const id=data.id||Date.now();data.id=id;rooms=[{...data},...rooms.filter(x=>x.id!==id)];demoStart()}
  else{
- const r=await api(data.id?'project/restart':'project/add',{task_id:data.id,config_name:data.title,huashu_youhua:data.script,live_voice_clone_id:data.voice,speed1:+data.rate,speed2:+data.rate,reply_enabled:data.reply,reply_style:data.style,strategy:data.strategy,product_notes:lines(),mobile_price:data.price,mobile_product:data.product,mobile_notes:data.notes});
+ const st=await api('local/status',null);
+ if(st.session_id&&!confirm('电脑正在运行直播，确认结束原场次并接管？'))return;
+ const r=await api(data.id?'project/restart':'project/add',{device:'浏览器工作台',takeover_session:st.session_id,task_id:data.id,config_name:data.title,huashu_youhua:data.script,live_voice_clone_id:data.voice,speed1:+data.rate,speed2:+data.rate,reply_enabled:data.reply,reply_style:data.style,strategy:data.strategy,product_notes:lines(),mobile_price:data.price,mobile_product:data.product,mobile_notes:data.notes});
  data.id=r.task_id;rooms=[{...data},...rooms.filter(x=>String(x.id)!==String(data.id))];networkStart(r.task_id,r.session_id)
  }
  tab=0;save();go('live');break}

@@ -52,6 +52,79 @@ class PhoneLinkTest(unittest.TestCase):
                 self.fail(str(self.live.status()))
             time.sleep(0.005)
 
+    def test_product_rehearsal_and_recap(self):
+        product = {"name": "周末双人套餐", "notes": "两人 29 元", "qa": {"周末能用吗": "周末也能用。"},
+                   "stages": ["欢迎。", "两人套餐。", "仅限两人 29 元。", "", "再见。"]}
+        self.assertEqual(self.client.get("/api/local/monitor").status_code, 401)
+        self.assertTrue(self.client.get("/pair.png").content.startswith(b"\x89PNG"))
+        self.assertEqual(self.post("local/products", **product)["data"], [product])
+        self.assertEqual(self.post("local/library")["data"]["products"], [product])
+        self.assertEqual(self.post("local/prices", model=0.01, voice=1)["code"], 1)
+        rehearsal = self.post("local/rehearse", text="试播。")["data"]
+        self.assertNotIn("local_path", rehearsal)
+        self.assertIsNone(self.live.session_id)
+        room = self.post("project/add", device="甲手机", product=product, zhulitext=product["notes"],
+                         huashu_youhua="仅限两人 29 元。", live_options={"smart": True, "limit": 3})["data"]
+        self.live.cycle.commit("仅限两人 29 元。")
+        self.assertEqual(self.live.cycle.take({"key": "test"}, self.fail, True), "仅限两人 29 元。")
+        session = room["session_id"]
+        self.assertNotIn("session_id", self.client.get("/health").json()["status"])
+        self.assertEqual(self.post("local/status")["data"]["device"], "甲手机")
+        self.assertEqual(self.post("local/insert", session_id="other", text="错误")["code"], 409)
+        self.assertEqual(self.post("local/voice", session_id=session, id=3)["code"], 1)
+        self.assertEqual(self.live.session_project()["live_voice_clone_id"], 3)
+        self.assertNotEqual(self.live.get_project(room["task_id"])["live_voice_clone_id"], 3)
+        self.assertEqual(self.post("local/insert", session_id=session, text="插播。")["data"]["voice_text"], "插播。")
+        self.live.queue_event("huifu", dict(name="明", wen="周末能用吗？"))
+        self.wait_for(lambda: not self.live.workers)
+        self.assertEqual(self.live.ready_replies[0]["voice_text"], "周末也能用。")
+        for _ in range(2):
+            self.assertEqual(self.post("local/playback", session_id=session, event="played", receipt="1")["code"], 1)
+        second = self.post("project/add", takeover_session=session)["data"]
+        self.assertEqual(self.post("project/add", takeover_session=session)["code"], 409)
+        self.assertEqual(self.live.session_id, second["session_id"])
+        self.assertIsNone(self.live.ops.voice)
+        summary = self.client.get("/api/local/monitor", headers=self.headers).json()["data"]["history"][0]
+        self.assertEqual(summary["counts"]["played"], 1)
+        self.assertEqual(summary["counts"]["ready"], 1)
+        self.assertGreater(summary["estimate"], 0)
+
+    def test_priority_expiry_context_and_capacity(self):
+        self.assertEqual(self.post("project/add", live_options={"ttl": 9})["code"], 422)
+        self.live.save_project(dict(live_options={"smart": True, "limit": 4, "ttl": 40}))
+        prompts = []
+        self.cfg["key"] = "mock"
+        with patch("dianlan_server.ai_chat", side_effect=lambda prompt, *a, **kw: prompts.append(prompt) or "可以。"):
+            with self.live.lock:
+                for name, question, expected in [
+                    ("甲", "今天好热", "queued"), ("乙", "周末能用吗", "queued"),
+                    ("丙", "多少钱", "queued"), ("丁", "请问什么价格？", "duplicate"),
+                    ("乙", "明天呢", "queued"), ("戊", "套餐多少钱", "full")
+                ]:
+                    self.assertEqual(self.live.queue_event("huifu", dict(name=name, wen=question)), expected)
+            self.wait_for(lambda: not self.live.workers)
+        self.assertEqual(len(prompts), 4)
+        self.assertIn("多少钱", prompts[0])
+        self.assertIn("周末能用吗", prompts[2])
+        self.assertIn("明天呢", prompts[2])
+        self.assertNotIn("今天好热", prompts[2])
+        with self.live.lock:
+            self.live.ready_replies[0]["_deadline"] = time.monotonic() - 1
+            self.assertEqual(self.live.status()["ready_replies"], 3)
+            self.assertEqual(self.live.ops.stats["expired"], 1)
+
+    def test_only_expired_generated_media_are_removed(self):
+        import live_ops
+        folder = self.live.media_dir
+        expired = folder / ("100-" + "f" * 32 + ".mp3")
+        preview = folder / ("100-" + "a" * 32 + ".mp3")
+        owned = folder / "recording.wav"
+        for path in (expired, preview, owned):
+            path.touch()
+        live_ops.prune_media(folder, {preview.name})
+        self.assertFalse(expired.exists())
+        self.assertTrue(preview.exists() and owned.exists())
+
     def test_create_preview_and_delete_shared_voice(self):
         # Opaque test bytes only. Exercise the full route with both speech and decoding mocked.
         mock_file = self.root / "mock.wav"
@@ -184,14 +257,14 @@ class PhoneLinkTest(unittest.TestCase):
                     self.live.queue_event("huifu", dict(name="测试的长昵称", wen="多少钱")), "duplicate"
                 )
             self.assertEqual([c.args[1]["voice"] for c in synth.call_args_list], [0, 3, 1])
-        saved = self.post("project/restart", task_id=tid, weijinchi="", zhuli_yinpin="", audio_interval=0)[
+        saved = self.post("project/restart", task_id=tid, takeover_session=task["session_id"], weijinchi="", zhuli_yinpin="", audio_interval=0)[
             "data"
         ]
         self.assertEqual(saved["weijinchi"], "")
         self.assertEqual(self.live._voice_config(saved, "reply")["voice"], 0)
         self.assertEqual(saved["audio_interval"], 0)
         for field in [dict(pitch=60), dict(audio_interval=-1), dict(speed1=3), dict(zhuliyinpin=999)]:
-            self.assertEqual(self.post("project/restart", task_id=tid, **field)["code"], 422)
+            self.assertEqual(self.post("project/restart", task_id=tid, takeover_session=saved["session_id"], **field)["code"], 422)
 
     def test_diagnostics_without_starting_live_or_billing(self):
         self.live.save_project({"huashu": "测试"})

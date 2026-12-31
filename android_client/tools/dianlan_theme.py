@@ -82,6 +82,8 @@ def themed_asset(path: str, raw: bytes) -> bytes:
         if root + "[" not in original:
             raise ValueError(f"内页结构不匹配：{path}")
         sheets.append(_sheet("common"))
+        if page == "live-detail":
+            sheets.append(_sheet("advanced"))
         if page in ("script", "zhiliu", "zhiliu-result"):
             sheets.append(_sheet("writer"))
         if ".float-panel[" in original:

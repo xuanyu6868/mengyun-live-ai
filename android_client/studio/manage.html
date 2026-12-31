@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>点蓝 · 直播管理</title>
+<style>
+*{box-sizing:border-box}body{background:#0c131e;color:#edf4fc;font:15px/1.6 system-ui,sans-serif;margin:0 auto;max-width:1120px;padding:24px}
+header,nav,.row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}header{justify-content:space-between}h1{font-size:24px}h2{font-size:19px;margin:0 0 14px}p,small,label{color:#aebed3}small,label{display:block}
+aside,section,article,form{background:#151f2e;border:1px solid #28354a;border-radius:18px;padding:22px;margin:16px 0}
+input,textarea,select,button{background:#0c1522;color:inherit;border:1px solid #314259;border-radius:10px;padding:11px 15px;font:inherit}
+input,textarea,select{width:100%;margin:5px 0 13px;color:#f5f8fc}button{cursor:pointer}button:hover,button.selected{background:#183b3d;color:#68e7cb;border-color:#33796d}button.save{background:#60e5c7;color:#082924;font-weight:600}
+textarea{resize:vertical}img{width:160px;border-radius:10px}strong,output{color:#63ebcc}output{display:block;overflow-wrap:anywhere}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:14px}.metrics{grid-template-columns:repeat(auto-fit,minmax(118px,1fr))}
+.metric{padding:14px;border-radius:12px;background:#0d1724}.metric strong{font-size:23px}form{max-width:440px;margin:10vh auto}article{margin-bottom:0;overflow-wrap:anywhere}
+[hidden]{display:none!important}@media(max-width:600px){body{padding:12px}nav{gap:6px}button{padding:9px}}
+</style>
+<header><h1><strong>点蓝 AI</strong>　直播管理</h1><button id="logout" hidden>退出登录</button></header>
+<output id="msg" role="status"></output>
+<form id="login"><h2>连接本机服务</h2><label>电脑账号<input name="account" autocomplete="username" required></label>
+<label>密码<input name="password" type="password" autocomplete="current-password" required></label><button class="save">登录</button></form>
+<main hidden>
+<nav><button class="selected">直播监控</button><button>商品与话术</button><button>场次复盘</button></nav>
+<div id="monitor">
+<section class="row"><img src="/pair.png" alt="手机连接二维码"><div><h2>手机连接</h2><strong id="address"></strong><p>手机登录页点「更换电脑」，扫码或输入地址。二维码只包含服务地址。</p><small id="device"></small></div></section>
+<section><h2 id="room">等待开播</h2><div class="grid metrics" id="stats"></div><p id="error"></p></section>
+</div>
+<section id="products" hidden>
+<h2>商品资料</h2>
+<div class="grid"><label>选择商品<select id="list"></select></label><label>商品名称<input id="name" maxlength="50" placeholder="例如 双人下午茶"></label></div>
+<label>已确认的价格、使用时间和限制<textarea id="notes" rows="3" maxlength="2000"></textarea></label>
+<h2>分段话术</h2><p>手机读取后按顺序填入讲解，空段会跳过。合计最多 5000 字。</p>
+<div class="grid" id="stages"></div>
+<label>专属问答 · 每行一组，问题与答案用等号隔开，完整问题匹配后优先采用<textarea id="qa" rows="4" placeholder="周末能用吗=周末也可以使用。"></textarea></label>
+<button id="save" class="save">保存到商品库</button>
+<p>手机在直播搭建页点「从电脑读取话术、商品或声音参数」。已开播的场次保持原配置。</p>
+</section>
+<section hidden id="sessions">
+<h2>成本估算</h2><div class="grid"><label>模型平均每次调用（元）<input type="number" min="0" step="any" id="model"></label>
+<label>每千字合成（元）<input type="number" min="0" step="any" id="voice"></label></div>
+<button id="prices">保存单价</button>
+<p>仅按本场模型调用次数与合成字数估算。单价填 0 则忽略该项。实际费用以服务商账单为准。</p>
+<h2>最近 100 场</h2><div id="history"></div></section>
+</main>
+<script>
+const $=s=>document.querySelector(s),put=(s,v)=>$(s).textContent=v;
+const labels={queued:'评论入队',merged:'合并重复',ready:'回复已合成',played:'回复已播完',failed:'播放失败',
+ muted:'静音结束',expired:'电脑过期',full:'电脑队满',dropped:'手机丢弃',skipped:'手动跳过',synthesis_failed:'合成失败',chars:'合成字数',model:'模型调用'};
+let token='',data,refreshing=false;
+function element(tag,text,cls=''){
+ const e=document.createElement(tag);e.textContent=text;e.className=cls;return e
+}
+async function api(path,body){
+ const res=await fetch('/api/'+path,{method:body?'POST':'GET',headers:{token,'Content-Type':'application/json'},body:JSON.stringify(body)});
+ if(res.status===401)throw Error('请重新登录');
+ const result=await res.json();
+ if(result.code!==1)throw Error(result.msg||'请求失败');
+ return result.data
+}
+function showError(e){put('#msg',e.message)}
+function metrics(root,counts){
+ root.replaceChildren();
+ for(const [key,label] of Object.entries(labels)){
+  const tile=element('div','','metric');tile.append(element('small',label),element('strong',counts[key]||0));root.append(tile)
+ }
+}
+function render(){
+ const {address,status:s,current:c,history}=data;
+ put('#address',address);
+ put('#device',(c?c.device+' · ':'')+'实时连接 '+s.websocket_clients+' 个 · 待合成回复 '+s.reply_queue+' 条 · 等待手机领取 '+s.ready_replies+' 条');
+ put('#room',c?c.room+' · 已开播 '+c.duration+' 秒':'等待开播');
+ metrics($('#stats'),c?.counts||{});put('#error',s.last_error||'播放结果由新版手机回传，断网时统计可能不完整。');
+ if($('#sessions').hidden)return;
+ $('#history').replaceChildren();
+ if(!history.length)put('#history','还没有已结束的场次。');
+ for(const item of history){
+  const card=element('article',''),grid=element('div','','grid metrics');
+  metrics(grid,item.counts);
+  card.append(element('h2',item.room+' · '+item.duration+' 秒'),element('small',new Date(item.start*1000).toLocaleString()+' · '+item.device+
+   (item.priced?' · 估算 ¥'+item.estimate:' · 未设单价')),element('p','最近 300 条中的常见问题　'+(item.top.map(([q,n])=>q+' × '+n).join('　')||'无')),grid);
+  $('#history').append(card)
+ }
+}
+async function refresh(){
+ if(refreshing||!token)return;
+ refreshing=true;
+ try{data=await api('local/monitor');render();if($('#msg').dataset.offline){put('#msg','');delete $('#msg').dataset.offline}}
+ catch(e){$('#msg').dataset.offline='1';showError(e)}
+ finally{refreshing=false}
+}
+function list(name=''){
+ const menu=$('#list');menu.replaceChildren(new Option('新建商品',''));
+ for(const p of data.products)menu.add(new Option(p.name,p.name));
+ menu.value=name;menu.onchange()
+}
+for(const title of ['开场','商品介绍','价格和条件','常见问题','收尾']){
+ const label=element('label',title),box=element('textarea','');box.rows=3;label.append(box);$('#stages').append(label)
+}
+const stages=[...document.querySelectorAll('#stages textarea')];
+$('#list').onchange=()=>{
+ const p=data.products.find(x=>x.name===$('#list').value)||{};
+ $('#name').value=p.name||'';$('#notes').value=p.notes||'';
+ stages.forEach((t,i)=>t.value=p.stages?.[i]||'');
+ $('#qa').value=Object.entries(p.qa||{}).map(([q,a])=>q+'='+a).join('\n')
+};
+$('#save').onclick=async()=>{
+ try{
+  const qa=Object.create(null),name=$('#name').value.trim();
+  for(const line of $('#qa').value.split('\n').filter(t=>t.trim())){
+   const pos=line.indexOf('='),q=line.slice(0,pos).trim();
+   if(pos<1||!q||q in qa)throw Error('请检查问答格式，问题不能重复');
+   qa[q]=line.slice(pos+1).trim()
+  }
+  if(data.products.some(p=>p.name===name)&&!confirm('确认更新商品「'+name+'」的资料与话术？'))return;
+  data.products=await api('local/products',{name,notes:$('#notes').value,stages:stages.map(t=>t.value),qa});
+  list(name);put('#msg','已保存，可从手机直播搭建页读取')
+ }catch(e){showError(e)}
+};
+$('#prices').onclick=async()=>{
+ try{await api('local/prices',{model:$('#model').value,voice:$('#voice').value});put('#msg','已保存，已结束的场次保持原估算')}catch(e){showError(e)}
+};
+$('#logout').onclick=()=>location.reload();
+document.querySelectorAll('nav button').forEach((b,i)=>b.onclick=()=>{
+ $('nav .selected').className='';b.className='selected';
+ ['#monitor','#products','#sessions'].forEach((s,n)=>$(s).hidden=i!==n);put('#msg','');render()
+});
+$('#login').onsubmit=async e=>{
+ e.preventDefault();
+ try{
+  token=(await api('Login/in',Object.fromEntries(new FormData(e.target)))).token;
+  data=await api('local/monitor');e.target.reset();e.target.hidden=true;$('main').hidden=$('#logout').hidden=false;
+  $('#model').value=data.prices.model;$('#voice').value=data.prices.voice;
+  put('#msg','');render();list();setInterval(()=>{if(!document.hidden&&$('#products').hidden)refresh()},5000)
+ }catch(e){showError(e)}
+};
+</script>
+</html>

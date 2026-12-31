@@ -75,6 +75,7 @@ def reply_prompt(question, cfg, spoken="", previous="", nickname="", instruction
             "上一条回复（避免下一条开头和措辞跟它重复）": previous[:100],
             "观众昵称": str(nickname or "")[:30],
             "主播额外回复要求": str(instructions or "")[:400],
+            "同一观众刚才的问题（仅供追问参考）": cfg.get("prior", "")[:150],
             "观众评论": question[:200],
         },
         ensure_ascii=False,
