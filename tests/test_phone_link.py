@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from dianlan_server import DesktopBridge, LocalLiveEngine, Settings, create_app
 from live_speech import prosody
-from test_dianlan_server import FakeBridge
+from tests.test_dianlan_server import FakeBridge
 from voice_library import phone_refs, set_default_changes, validate_audio
 
 
@@ -94,7 +94,7 @@ class PhoneLinkTest(unittest.TestCase):
         self.live.save_project(dict(live_options={"smart": True, "limit": 4, "ttl": 40}))
         prompts = []
         self.cfg["key"] = "mock"
-        with patch("dianlan_server.ai_chat", side_effect=lambda prompt, *a, **kw: prompts.append(prompt) or "可以。"):
+        with patch("backend.engine.ai_chat", side_effect=lambda prompt, *a, **kw: prompts.append(prompt) or "可以。"):
             with self.live.lock:
                 for name, question, expected in [
                     ("甲", "今天好热", "queued"), ("乙", "周末能用吗", "queued"),
@@ -114,7 +114,7 @@ class PhoneLinkTest(unittest.TestCase):
             self.assertEqual(self.live.ops.stats["expired"], 1)
 
     def test_only_expired_generated_media_are_removed(self):
-        import live_ops
+        from backend import live_ops
         folder = self.live.media_dir
         expired = folder / ("100-" + "f" * 32 + ".mp3")
         preview = folder / ("100-" + "a" * 32 + ".mp3")
@@ -131,7 +131,7 @@ class PhoneLinkTest(unittest.TestCase):
         mock_file.write_bytes(b"test-placeholder")
         source = self.upload("sample.wav", b"stub")
         args = dict(name="本店", huashu_youhua="测试原文", mp3url=source)
-        with patch("phone_services.validate_audio") as decoder:
+        with patch("backend.phone_services.validate_audio") as decoder:
             self.assertEqual(self.post("Business1/sinitiate", **args)["code"], 422)  # mp3 fallback
             self.assertFalse(self.live.custom_voices)
             with patch.object(self.bridge, "synthesize", return_value=mock_file) as synth:
@@ -189,7 +189,7 @@ class PhoneLinkTest(unittest.TestCase):
             self.assertTrue(self.live.list_voices()[3]["is_default"])
 
     def test_malformed_speech_and_silent_reference(self):
-        import mengyun_rebuild as pc
+        import audio_service as pc
 
         with (
             patch.object(pc, "ensure_sovits_server", side_effect=RuntimeError),
@@ -248,7 +248,7 @@ class PhoneLinkTest(unittest.TestCase):
             self.assertEqual(
                 self.post(endpoint, nickname="忽略这个名字", **args)["data"]["reply_status"], "ignored"
             )
-            with patch("dianlan_server.ai_chat", return_value="特价二十九元。") as chat:
+            with patch("backend.engine.ai_chat", return_value="特价二十九元。") as chat:
                 self.assertTrue(self.post(endpoint, nickname="测试的长昵称", **args)["data"]["reply_queued"])
                 self.wait_for(lambda: not self.live.workers)
                 self.assertIn("新套餐 29 元", chat.call_args.args[0])
@@ -277,9 +277,9 @@ class PhoneLinkTest(unittest.TestCase):
                 )
             self.assertFalse(self.live.clients)
             self.assertEqual(self.bridge.counter, 0)
-        with patch("dianlan_server.probe_model", return_value=(True, "ok")):
+        with patch("backend.api.probe_model", return_value=(True, "ok")):
             self.assertTrue(self.post("local/check", service="model")["data"]["ok"])
-        with patch("phone_services.validate_audio"):
+        with patch("backend.phone_services.validate_audio"):
             self.assertTrue(self.post("local/check", service="edge")["data"]["ok"])
         for path in ("Business4/index", "Business5/index", "Index/yhmx", "Login/zc"):
             self.assertEqual(self.post(path)["code"], 410)
@@ -297,7 +297,7 @@ class PhoneLinkTest(unittest.TestCase):
         folder = self.root / "data" / "copywriting"
         folder.mkdir(parents=True)
         (folder / "店铺.txt").write_text("欢迎", encoding="utf-8")
-        with patch("dianlan_server.BASE", self.root):
+        with patch.object(self.live, "qa_path", folder.parent / "问答库.json"):
             lib = self.post("local/library")["data"]
         self.assertEqual(lib["scripts"], [dict(name="店铺", text="欢迎", truncated=False)])
         self.assertNotIn("private-key", str(lib))
@@ -313,7 +313,7 @@ class PhoneLinkTest(unittest.TestCase):
         bad = self.upload("bad.png", b"bad")
         for wire, kind in (("chat", "image_url"), ("responses", "input_image")):
             self.cfg["wire"] = wire
-            with patch("phone_services.model_request", return_value="测试话术") as model:
+            with patch("backend.phone_services.model_request", return_value="测试话术") as model:
                 for invalid in ["https://test.invalid/page.jpg", bad]:
                     self.assertEqual(
                         self.post("che1/recognize", merchant_image=invalid, package_images=[url])["code"], 422

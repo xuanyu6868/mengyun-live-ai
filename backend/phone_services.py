@@ -173,7 +173,10 @@ class VoiceServices:
             )
             raise ValueError(message) from exc
         dest = self.media_dir / ("preview-" + uuid.uuid4().hex + path.suffix)
-        shutil.copyfile(path, dest)
+        if path.parent == self.media_dir:
+            path.replace(dest)
+        else:
+            shutil.copyfile(path, dest)
         return dest
 
     def preview_voice(self, voice_id):

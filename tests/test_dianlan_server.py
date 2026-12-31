@@ -91,8 +91,9 @@ class DianlanServerTest(unittest.TestCase):
         self.fail("本地服务器没有及时生成音频")
 
     def test_initial_local_settings_persist(self):
-        from dianlan_server import load_settings
         from unittest.mock import patch
+
+        from dianlan_server import load_settings
         with patch.dict("os.environ", {}, clear=True):
             path = self.root / "settings.json"
             initial = load_settings(path)

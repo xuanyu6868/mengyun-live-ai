@@ -25,7 +25,7 @@
 python android_client/tools/build_local_client.py --server http://192.168.1.49:8766
 ```
 
-3. 输出目录为 `android_client/packages/`。没有基础安装包时可在项目根目录执行 `python -m unittest test_android_theme -v`。安装 Node.js 后测试也会执行模拟客户端用例。资源测试读取 `android_client/source/web` 中的快照生成临时资源包，无法验证 Android 原生行为。
+3. 输出目录为 `android_client/packages/`。没有基础安装包时可在项目根目录执行 `python -m unittest tests.test_android_theme -v`。安装 Node.js 后测试也会执行模拟客户端用例。资源测试读取 `android_client/source/web` 中的快照生成临时资源包，无法验证 Android 原生行为。
 4. 真机核对登录和软键盘、底部安全区、音频选择、音色试听、图生话术、教程播放、开播与待播队列、断开及重连弹幕、退出控制台后返回、后台再回前台、暂停与下播。确认过程中不弹悬浮窗。
 
 ## 维护

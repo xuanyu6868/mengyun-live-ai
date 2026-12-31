@@ -3,6 +3,7 @@
 import json
 import random
 import re
+import time
 
 STYLES = {
     "自然聊天": "像跟熟人聊两句，接住对方说的重点，语气松弛。可以用短反问。",
@@ -146,3 +147,22 @@ def fallback_reply(question, previous=""):
         ("你说的是刚才那款吗？", "能再说具体一点吗？", "这点我还真不确定。"),
     )
     return random.choice([s for s in options if s != previous])
+
+
+def match_answer(data, question, previous):
+    """Longest matching question wins on both the desktop and the phone."""
+    if not isinstance(data, dict):
+        return None
+    for key in sorted(data, key=len, reverse=True):
+        if not key or key not in question or not isinstance(data[key], list):
+            continue
+        choices = [
+            line.strip().replace("{cur_time}", time.strftime("%H:%M"))
+            for line in data[key]
+            if isinstance(line, str) and line.strip()
+        ]
+        if choices:
+            return random.choice(
+                [line for line in choices if line != previous] or choices
+            )
+    return None

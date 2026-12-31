@@ -7,7 +7,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from dianlan_server import LocalLiveEngine, Settings, create_app
-from test_dianlan_server import FakeBridge
+from tests.test_dianlan_server import FakeBridge
 
 
 class MobileStudioTest(unittest.TestCase):
@@ -38,6 +38,7 @@ class BrowserFlowTest(unittest.TestCase):
         import socket
         import threading
         import time
+
         import uvicorn
         from playwright.sync_api import sync_playwright
 
@@ -148,6 +149,36 @@ class BrowserFlowTest(unittest.TestCase):
                 self.assertEqual(engine.ops.products[0]["stages"][0], "欢迎大家。")
                 page.get_by_text("场次复盘", exact=True).click()
                 self.assertEqual(page.locator('#history article').count(), 2)
+                page.set_viewport_size({"width": 1280, "height": 720})
+                # FakeBridge emits mock bytes. Keep the real player, queue and session logic.
+                page.evaluate('''() => {
+                    const player = document.querySelector('#player');
+                    Object.defineProperty(player, 'src', {writable: true, value: ''});
+                    player.play = async () => {};
+                }''')
+                page.click('[data-page=scripts]')
+                page.fill('#filename', '试播话术')
+                page.fill('#script', '欢迎来到直播间。今天介绍双人套餐。')
+                page.click('#useScript')
+                page.wait_for_selector('#start')
+                self.assertEqual(page.locator('#source').input_value(), 's试播话术')
+                page.click('#start')
+                page.wait_for_selector('#queueList .track')
+                page.click('#pause')
+                page.locator('#badge').filter(has_text='已暂停').wait_for()
+                page.fill('#say', '插播测试')
+                page.click('#speak')
+                page.locator('#queueList').get_by_text('插播测试',exact=True).wait_for()
+                page.click('#pause')
+                page.click('#skip')
+                page.locator('#now').filter(has_text='插播测试').wait_for()
+                page.fill('#question','价格是多少')
+                page.click('#comment button')
+                page.locator('#messages').get_by_text('价格是多少').wait_for()
+                page.click('#stop')
+                page.wait_for_selector('#start')
+                self.assertIsNone(engine.active_task_id)
+                self.assertEqual(len(engine.ops.history), 3)
                 self.assertEqual(errors, [])
                 browser.close()
             finally:

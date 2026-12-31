@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>梦云 AI · 直播控制台</title>
+    <link rel="stylesheet" href="/console-assets/console.css" />
+    <script type="module" src="/console-assets/app.js"></script>
+  </head>
+  <body>
+    <div class="auth" id="auth">
+      <div class="auth-art">
+        <canvas class="aurora"></canvas>
+        <div>
+          <div class="brand"><i data-i="logo"></i>梦云 AI</div>
+          <h1>直播控制台</h1>
+          <p>管理话术、声音和直播互动</p>
+        </div>
+      </div>
+      <form id="login">
+        <h1>登录工作台</h1>
+        <p>使用电脑服务的账号与密码登录</p>
+        <label
+          >电脑账号<input name="account" required autocomplete="username" placeholder="请输入账号"
+        /></label>
+        <label
+          >密码<input
+            type="password"
+            name="password"
+            required
+            autocomplete="current-password"
+            placeholder="请输入密码"
+        /></label>
+        <button class="primary">登录 <i data-i="arrow"></i></button
+        ><small>首次使用可在服务器目录的 dianlan_config.json 查看密码。默认账号为 13800000000。</small>
+      </form>
+    </div>
+    <div id="app" hidden>
+      <aside>
+        <div class="brand"><i data-i="logo"></i>梦云 AI</div>
+        <nav>
+          <small>工作台</small>
+          <button data-page="monitor" class="selected"><i data-i="radio"></i>直播控制台</button>
+          <button data-page="sessions"><i data-i="chart"></i>场次复盘</button>
+          <small>内容管理</small>
+          <button data-page="scripts"><i data-i="doc"></i>话术库</button>
+          <button data-page="products"><i data-i="box"></i>商品与话术</button>
+          <button data-page="questions"><i data-i="book"></i>问答库</button>
+          <button data-page="voices"><i data-i="wave"></i>音色工坊</button>
+          <small>系统</small>
+          <button data-page="preferences"><i data-i="gear"></i>模型与设置</button>
+        </nav>
+        <div class="foot">
+          <button id="pair">
+            <i data-i="phone"></i><span>手机连接<small id="connection">等待连接</small></span
+            ><i data-i="qr"></i>
+          </button>
+          <button id="logout" title="退出登录"><i data-i="power"></i>退出登录</button>
+        </div>
+      </aside>
+      <div class="space">
+        <header>
+          <h1 id="title">直播控制台</h1>
+          <span class="spacer"></span> <span class="online" id="online">服务在线</span
+          ><button id="motion" class="flat" aria-label="切换动效">
+            <i data-i="spark"></i><span>动效开启</span>
+          </button>
+          <button id="sync" class="icon" title="刷新"><i data-i="reload"></i></button>
+          <div class="avatar">梦</div>
+        </header>
+        <main>
+          <section id="monitor">
+            <div class="desk">
+              <div class="hero" id="stage">
+                <canvas class="aurora"></canvas>
+                <div class="hero-top"><span id="badge">未开播</span><b id="room">电脑播音</b></div>
+                <div id="clock">00:00:00</div>
+                <div class="now">
+                  <div id="equalizer"></div>
+                  <span id="now">选择话术和音色，准备开播</span>
+                </div>
+                <div class="row hero-controls">
+                  <button id="start"><i data-i="play"></i>开始播音</button>
+                  <button id="pause" hidden>暂停</button
+                  ><button id="skip" class="glass" hidden title="跳过当前片段"><i data-i="skip"></i></button>
+                  <button id="stop" class="glass" hidden><i data-i="stop"></i>结束</button>
+                  <span class="spacer"></span>
+                  <div class="sound">
+                    <button id="mute" aria-label="静音"><i data-i="volume"></i></button
+                    ><input type="range" id="volume" min="0" max="100" value="85" aria-label="音量" />
+                  </div>
+                </div>
+              </div>
+              <div class="panel setup">
+                <div class="heading">
+                  <h2><i data-i="tune"></i>播音设置</h2>
+                  <button class="link" id="capture">抖音采集<i data-i="chev"></i></button>
+                </div>
+                <label
+                  >讲解内容<select id="source">
+                    <option value="">选择话术或商品</option>
+                  </select></label
+                >
+                <div class="grid">
+                  <label>主播音色<select id="voiceChoice"></select></label
+                  ><label
+                    >播报模式<select id="mode">
+                      <option>原文</option>
+                      <option>本地轮换</option>
+                      <option>全拟人</option>
+                    </select></label
+                  >
+                </div>
+              </div>
+              <div class="panel pipeline">
+                <div class="heading">
+                  <h2><i data-i="flow"></i>音频流转</h2>
+                  <span id="flowNote">等待任务</span>
+                </div>
+                <div class="steps">
+                  <div id="scriptNode">
+                    <i data-i="doc"></i><span>话术输入<small id="textState">等待输入</small></span>
+                  </div>
+                  <em></em>
+                  <div id="synthNode">
+                    <i data-i="spark"></i><span>语音合成<small id="synthState">空闲</small></span>
+                  </div>
+                  <em></em>
+                  <div id="queueNode">
+                    <i data-i="layers"></i><span>待播队列<small id="queued">0 条</small></span>
+                  </div>
+                  <em></em>
+                  <div id="playNode">
+                    <i data-i="wave"></i><span>音频播放<small id="playing">待机</small></span>
+                  </div>
+                </div>
+              </div>
+              <div class="panel queue">
+                <div class="heading">
+                  <h2><i data-i="list"></i>播放队列 <b class="count" id="count">0</b></h2>
+                  <button class="link" id="clear">清空本地待播</button>
+                </div>
+                <div id="queueList" class="scroll"></div>
+                <form id="insert" class="sendbox">
+                  <input
+                    id="say"
+                    maxlength="300"
+                    placeholder="输入临时口播，合成后优先播放"
+                    required
+                  /><button class="primary" id="speak"><i data-i="mic"></i>合成插播</button>
+                </form>
+              </div>
+              <div class="panel chat">
+                <div class="heading">
+                  <h2><i data-i="chat"></i>实时互动</h2>
+                  <span id="received">0 条评论</span>
+                </div>
+                <div id="messages" class="scroll"></div>
+                <form id="comment" class="sendbox">
+                  <input id="question" maxlength="200" placeholder="发送测试评论" required /><button
+                    class="icon primary"
+                    aria-label="发送测试评论"
+                  >
+                    <i data-i="send"></i>
+                  </button>
+                </form>
+              </div>
+            </div>
+            <div id="problem" role="alert" hidden></div>
+            <div class="readouts">
+              <span>本场统计</span><span>回复合成 <b id="ready">0</b></span
+              ><span>回复播完 <b id="played">0</b></span
+              ><span>合成字数 <b id="chars">0</b></span
+              ><span>模型调用 <b id="calls">0</b></span
+              ><span id="update"></span>
+            </div>
+          </section>
+          <section id="scripts" hidden>
+            <div class="columns">
+              <div class="panel">
+                <div class="heading">
+                  <h2>我的话术</h2>
+                  <button id="newScript" class="link">＋ 新建</button>
+                </div>
+                <input id="search" placeholder="搜索话术" />
+                <div id="files" class="choices"></div>
+              </div>
+              <div class="panel">
+                <div class="heading">
+                  <h2>编辑话术</h2>
+                  <button class="link" id="useScript">选作讲解内容 →</button>
+                </div>
+                <label>话术名称<input id="filename" maxlength="90" placeholder="填写文件名" /></label>
+                <label
+                  >口播内容<textarea
+                    id="script"
+                    rows="12"
+                    maxlength="50000"
+                    placeholder="直接输入话术，或输入商品资料后点击 AI 写话术"
+                  ></textarea>
+                </label>
+                <div class="row wrap">
+                  <button class="primary" id="saveScript">保存话术</button
+                  ><button id="generate"><i data-i="spark"></i>AI 写话术</button
+                  ><button id="split">按句分行</button><button class="danger" id="removeScript">删除</button>
+                </div>
+              </div>
+            </div>
+          </section>
+          <section id="products" hidden>
+            <div class="panel">
+              <div class="heading">
+                <h2>商品资料</h2>
+                <button id="save" class="primary">保存到商品库</button>
+              </div>
+              <div class="grid">
+                <label>选择商品<select id="list"></select></label
+                ><label>商品名称<input id="name" maxlength="50" placeholder="例如 双人下午茶" /></label>
+              </div>
+              <label
+                >已确认的价格、使用时间和限制<textarea id="notes" rows="3" maxlength="2000"></textarea>
+              </label>
+              <h2>分段话术</h2>
+              <p>按顺序讲解，空段自动跳过。合计最多 5000 字，价格和条件保留原文。</p>
+              <div class="grid" id="stages"></div>
+              <label
+                >商品专属问答，每行填写一组<textarea
+                  id="qa"
+                  rows="3"
+                  placeholder="周末能用吗=周末也可以使用。"
+                ></textarea>
+              </label>
+            </div>
+          </section>
+          <section hidden id="questions">
+            <div class="columns">
+              <div class="panel">
+                <div class="heading">
+                  <h2>通用问答</h2>
+                  <button class="link" id="newQ">＋ 新建</button>
+                </div>
+                <input id="qsearch" placeholder="搜索问题" />
+                <div class="choices" id="qlist"></div>
+              </div>
+              <div class="panel">
+                <h2>设置回复</h2>
+                <p>优先匹配较长的问题。可为同一问题准备多种回答。</p>
+                <label>问题或关键词<input id="q" maxlength="200" placeholder="例如 什么时候发货" /></label
+                ><label>回答，每行一条<textarea id="answers" rows="10"></textarea></label>
+                <div class="row">
+                  <button id="saveQ" class="primary">保存问答</button
+                  ><button class="danger" id="removeQ">删除</button>
+                </div>
+              </div>
+            </div>
+          </section>
+          <section id="voices" hidden>
+            <div class="panel">
+              <div class="heading">
+                <h2>我的音色</h2>
+                <button class="primary" id="clone">＋ 添加参考音色</button>
+              </div>
+              <div id="voicesList" class="grid"></div>
+            </div>
+            <div class="panel">
+              <h2>播放偏好</h2>
+              <div class="grid">
+                <label>语速变化（%）<input id="speed" type="number" min="-50" max="100" /></label
+                ><label>音高变化（Hz）<input id="pitch" type="number" min="-40" max="40" /></label>
+                <label>片段间隔（秒）<input id="interval" type="number" min="0" max="30" step=".1" /></label
+                ><label
+                  >电脑输出设备<select id="sink">
+                    <option value="">系统默认</option>
+                  </select></label
+                >
+              </div>
+              <label class="check"><input id="inflection" type="checkbox" />自然语调</label
+              ><button class="primary" id="soundSave">保存播放偏好</button>
+            </div>
+          </section>
+          <section id="sessions" hidden>
+            <div class="panel">
+              <div class="heading">
+                <h2>最近 100 场</h2>
+                <button id="pricing">设置估算单价</button>
+              </div>
+              <div id="history"></div>
+            </div>
+          </section>
+          <section id="preferences" hidden>
+            <div class="columns settings">
+              <div class="panel">
+                <h2>模型服务</h2>
+                <p>留空密钥时使用本地话术和问答。</p>
+                <label
+                  >接口协议<select id="wire">
+                    <option value="chat">Chat Completions</option>
+                    <option value="responses">Responses</option>
+                  </select></label
+                >
+                <label>API 地址<input id="api" type="url" placeholder="https://api.deepseek.com/v1" /></label>
+                <label>模型名称<input id="modelName" placeholder="deepseek-chat" /></label
+                ><label>API Key<input id="key" type="password" autocomplete="off" /></label>
+                <label class="check"><input id="clearKey" type="checkbox" />清除已保存的密钥</label>
+                <label>GPT-SoVITS 地址<input id="sovits" type="url" /></label>
+                <button id="probe">测试模型连接</button>
+              </div>
+              <div class="panel">
+                <h2>主播与回复</h2>
+                <p>设置用于之后生成的评论回复。</p>
+                <label>主播昵称<input id="anchor" maxlength="40" /></label>
+                <label
+                  >回复策略<select id="strategy">
+                    <option>本地优先，AI 补充</option>
+                    <option>仅本地</option>
+                    <option>仅 AI</option>
+                  </select></label
+                >
+                <label
+                  >说话风格<select id="style">
+                    <option>自然聊天</option>
+                    <option>轻快热情</option>
+                    <option>简洁直接</option>
+                  </select></label
+                >
+                <label>商品资料<textarea id="productNotes" rows="6" maxlength="2000"></textarea></label>
+                <button id="saveConfig" class="primary">保存全部设置</button>
+              </div>
+            </div>
+          </section>
+        </main>
+      </div>
+    </div>
+    <dialog id="dialog">
+      <div class="heading">
+        <h2 id="dialogTitle"></h2>
+        <button class="icon flat" id="close" aria-label="关闭">×</button>
+      </div>
+      <div id="body"></div>
+    </dialog>
+    <output id="msg" role="status" hidden></output>
+    <audio id="player" preload="auto"></audio>
+  </body>
+</html>

@@ -6,7 +6,7 @@ import urllib.parse
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
-import mengyun_rebuild as m
+import audio_service as m
 from live_speech import fallback_reply, prosody, script_parts, spoken_reply
 
 

@@ -10,9 +10,9 @@ from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
 
+from backend.dianlan_speech import ScriptCycle
 from dianlan_server import REPLY_LIMIT, LocalLiveEngine, Settings, create_app
-from dianlan_speech import ScriptCycle
-from test_dianlan_server import FakeBridge
+from tests.test_dianlan_server import FakeBridge
 
 
 class InteractionTest(unittest.TestCase):
@@ -244,7 +244,7 @@ class InteractionTest(unittest.TestCase):
             )
         )
         with patch(
-            "dianlan_server.ai_chat",
+            "backend.engine.ai_chat",
             return_value="**主播：感谢您的提问！**大杯十二块。",
         ) as chat:
             self.assertEqual(

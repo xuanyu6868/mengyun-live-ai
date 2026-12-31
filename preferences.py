@@ -2,15 +2,24 @@
 
 import json
 import os
+import sys
+import threading
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from PySide6.QtCore import QLockFile, QStandardPaths
+# The API process owns all writes. Serialize model and voice updates from its workers.
+_settings_lock = threading.Lock()
 
 
 def config_path():
     root = os.environ.get("LOCALAPPDATA") if os.name == "nt" else None
-    root = root or QStandardPaths.writableLocation(QStandardPaths.GenericConfigLocation)
+    if not root:
+        if os.name == "nt":
+            root = Path.home() / "AppData" / "Local"
+        elif sys.platform == "darwin":
+            root = Path.home() / "Library" / "Preferences"
+        else:
+            root = os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config"
     return Path(root) / "MengyunStudio" / "settings.json"
 
 
@@ -40,12 +49,9 @@ def write_atomic(path, raw):
 
 
 def update_settings(path, current, changes, replace_unreadable=False):
-    """Only replace the edited fields when another window saved in the meantime."""
+    """Only replace the edited fields when another request saved in the meantime."""
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    lock = QLockFile(str(path) + ".lock")
-    if not lock.tryLock(500):
-        raise OSError("配置文件正在使用，请稍后重试")
-    try:
+    with _settings_lock:
         latest = {}
         if path.exists() and not replace_unreadable:
             try:
@@ -54,8 +60,6 @@ def update_settings(path, current, changes, replace_unreadable=False):
                 latest = read_settings(path.with_suffix(".bak"))
         cfg = {**current, **latest, **changes}
         return cfg, save_settings(path, cfg)
-    finally:
-        lock.unlock()
 
 
 def save_settings(path, cfg):
@@ -85,7 +89,5 @@ def restore_settings(path, legacy):
             warning = save_settings(path, data)
         except OSError:
             return data, "已载入原有设置，但无法写入用户目录，请检查权限。"
-        return data, warning or (
-            "已从备份恢复配置" if source == backup else "已从旧版迁移配置"
-        )
+        return data, warning or ("已从备份恢复配置" if source == backup else "已从旧版迁移配置")
     return {}, ""

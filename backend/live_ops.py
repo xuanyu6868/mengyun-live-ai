@@ -1,12 +1,13 @@
 """Small, local, per-room operations. All mutable state is guarded by the engine lock."""
-from collections import Counter, deque
+
 import json
 import logging
 import re
 import time
+from collections import Counter, deque
 from pathlib import Path
 
-from dianlan_speech import normalized
+from .dianlan_speech import normalized
 
 
 def options(data):
@@ -83,8 +84,11 @@ class Operations:
         self.products = read_json(self.catalog)
         self.history = read_json(self.archive)
         self.price_file = root / "prices.json"
-        self.prices = (json.loads(self.price_file.read_text(encoding="utf-8")) if
-                       self.price_file.exists() else {"model": 0, "voice": 0})
+        self.prices = (
+            json.loads(self.price_file.read_text(encoding="utf-8"))
+            if self.price_file.exists()
+            else {"model": 0, "voice": 0}
+        )
         self.reset()
 
     def save(self, data):
@@ -107,12 +111,18 @@ class Operations:
 
     def summary(self):
         counts = self.stats.copy()
-        return dict(room=self.room, device=self.device, start=int(self.started),
-                    duration=max(0, int(time.time() - self.started)), counts=dict(counts),
-                    top=Counter(self.topics).most_common(5),
-                    estimate=round((counts["model"] * self.prices["model"] +
-                                    counts["chars"] * self.prices["voice"] / 1000), 4),
-                    priced=any(self.prices.values()))
+        return dict(
+            room=self.room,
+            device=self.device,
+            start=int(self.started),
+            duration=max(0, int(time.time() - self.started)),
+            counts=dict(counts),
+            top=Counter(self.topics).most_common(5),
+            estimate=round(
+                (counts["model"] * self.prices["model"] + counts["chars"] * self.prices["voice"] / 1000), 4
+            ),
+            priced=any(self.prices.values()),
+        )
 
     def finish(self):
         if self.room:
@@ -125,7 +135,7 @@ class Operations:
 
 def prune_media(folder: Path, keep):
     for path in folder.iterdir():
-        match = re.fullmatch(r"(\d+)-[a-f0-9]{32}\.(mp3|wav|ogg|aac|m4a)", path.name)
+        match = re.fullmatch(r"(\d+)-[a-f0-9]{32}(?:-v16|-32k)?\.(mp3|wav|ogg|aac|m4a)", path.name)
         if match and path.name not in keep and int(match[1]) < time.time() - 172800:
             try:
                 path.unlink(missing_ok=True)

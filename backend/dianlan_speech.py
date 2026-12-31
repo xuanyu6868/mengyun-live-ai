@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import json
-import random
 import re
-import time
 import unicodedata
 from collections import deque
 
-from live_speech import fallback_reply, reply_prompt, script_parts, spoken_reply
+from live_speech import (
+    fallback_reply,
+    match_answer,
+    reply_prompt,
+    script_parts,
+    spoken_reply,
+)
 
 
 def normalized(value: str) -> str:
@@ -17,15 +21,8 @@ def normalized(value: str) -> str:
 
 
 def comment_fields(payload):
-    name = str(
-        payload.get("name") or payload.get("nickname") or payload.get("user") or ""
-    ).strip()
-    question = str(
-        payload.get("wen")
-        or payload.get("comment_content")
-        or payload.get("text")
-        or ""
-    ).strip()
+    name = str(payload.get("name") or payload.get("nickname") or payload.get("user") or "").strip()
+    question = str(payload.get("wen") or payload.get("comment_content") or payload.get("text") or "").strip()
     return name[:80], question[:300]
 
 
@@ -34,21 +31,7 @@ def local_answer(path, question, previous):
         data = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return None
-    if not isinstance(data, dict):
-        return None
-    for key in sorted(data, key=len, reverse=True):
-        if not key or key not in question or not isinstance(data[key], list):
-            continue
-        choices = [
-            line.strip().replace("{cur_time}", time.strftime("%H:%M"))
-            for line in data[key]
-            if isinstance(line, str) and line.strip()
-        ]
-        if choices:
-            return random.choice(
-                [line for line in choices if line != previous] or choices
-            )
-    return None
+    return match_answer(data, question, previous)
 
 
 def answer(question, config, project, recent, previous, qa_path, chat, nickname=""):
@@ -88,10 +71,7 @@ def answer(question, config, project, recent, previous, qa_path, chat, nickname=
 
 
 def script_lines(text):
-    text = (
-        str(text or "").strip()
-        or "欢迎大家来到直播间，今天会为大家详细介绍直播间的商品。"
-    )
+    text = str(text or "").strip() or "欢迎大家来到直播间，今天会为大家详细介绍直播间的商品。"
     lines = []
     for sentence in re.split(r"\n+|(?<=[。！？!?；;])\s*", text):
         for part in script_parts(sentence.strip(" \t,，"), limit=80):
@@ -136,8 +116,11 @@ class ScriptCycle:
                 "只改写这一句直播口播，口语自然，保留原意、品名、数值、单位、条件和否定词。"
                 "不加承诺、折扣、称呼或新信息，不照搬最近的句子。只输出一句中文。\n"
                 + json.dumps(
-                    {"原句": original, "最近口播": list(self.recent)[-5:],
-                     "表达偏好": str(cfg.get("instructions") or "")[:500]},
+                    {
+                        "原句": original,
+                        "最近口播": list(self.recent)[-5:],
+                        "表达偏好": str(cfg.get("instructions") or "")[:500],
+                    },
                     ensure_ascii=False,
                 )
             )
@@ -170,9 +153,7 @@ class ScriptCycle:
         if index == 0 or self.lines[index - 1].endswith(("。", "！", "？", "!", "?")):
             leads = ["咱们再看一下，", "说到这儿，", "再说一句，", "对了，"]
             offset = (index + turn - 1) % len(leads)
-            options.extend(
-                prefix + original for prefix in leads[offset:] + leads[:offset]
-            )
+            options.extend(prefix + original for prefix in leads[offset:] + leads[:offset])
         options.append(original)
 
         # If all variants have been used, choose the least recently spoken one.
@@ -210,6 +191,9 @@ def cohost_line(project, text, index):
     # A dedicated track can be supplied, otherwise use short transitions without new claims.
     lines = str(project.get("cohost_script") or "").strip().splitlines()
     if not lines:
-        lines = (["大家可以把想问的打在评论区。", "对，咱们接着往下看。", "有哪点没听清，也可以再问我们。"]
-                 if not text.endswith(("?", "？")) else ["大家在评论区说说吧。", "我也来看看大家怎么选。"])
+        lines = (
+            ["大家可以把想问的打在评论区。", "对，咱们接着往下看。", "有哪点没听清，也可以再问我们。"]
+            if not text.endswith(("?", "？"))
+            else ["大家在评论区说说吧。", "我也来看看大家怎么选。"]
+        )
     return spoken_text(project, lines[index % len(lines)])
